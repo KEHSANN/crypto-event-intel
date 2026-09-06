@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# Virtual environment
+venv/
+.venv/
+crypto_env/
+
+# Environment / Secrets
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+
+# Logs
+*.log
+
+# Databases
+*.db
+
+# IDE
+.vscode/
+.idea/
+
+# Backups
+*_backup_*/
