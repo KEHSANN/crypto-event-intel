@@ -1,103 +1,90 @@
 import logging
-
-from telegram import Update
+from html import escape, unescape
+import re
 from telegram.constants import ParseMode
-from telegram.ext import Application, CommandHandler, ContextTypes
-
-from ..config import Settings
-from ..db.repository import Database
-from ..providers.router import LLMRouter
-
+from telegram.ext import Application, CommandHandler
 log = logging.getLogger(__name__)
 
-
 class TelegramBot:
-    def __init__(self, settings: Settings, db: Database, router: LLMRouter):
-        self.s, self.db, self.router = settings, db, router
-        self.app: Application = Application.builder().token(settings.telegram_bot_token).build()
-        for cmd, fn in (("start", self.cmd_start), ("status", self.cmd_status), ("stats", self.cmd_stats),
-                        ("performance", self.cmd_performance), ("last", self.cmd_last), ("keys", self.cmd_keys)):
-            self.app.add_handler(CommandHandler(cmd, fn))
+    def __init__(self,settings,db,router):
+        self.s,self.db,self.router = settings,db,router
+        self.app = Application.builder().token(settings.telegram_bot_token).build()
+        self.app.add_handler(CommandHandler('start',self.cmd_start))
+        for name,method in [('status',self.cmd_status),('stats',self.cmd_stats),('performance',self.cmd_performance),
+                            ('last',self.cmd_last),('keys',self.cmd_keys)]:
+            async def restricted(update,context,handler=method):
+                if not self.s.telegram_alert_chat_id or str(update.effective_chat.id) != str(self.s.telegram_alert_chat_id):
+                    await update.effective_message.reply_text('This command is restricted to the configured alert chat.')
+                    return
+                await handler(update,context)
+            self.app.add_handler(CommandHandler(name,restricted))
 
-    # ---------------- lifecycle
-    async def start(self) -> None:
+    async def start(self):
         await self.app.initialize()
         await self.app.start()
         await self.app.updater.start_polling(drop_pending_updates=True)
-        log.info("Telegram bot started")
 
-    async def stop(self) -> None:
+    async def stop(self):
         try:
             await self.app.updater.stop()
             await self.app.stop()
             await self.app.shutdown()
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
 
-    async def send_alert(self, text: str) -> None:
+    async def send_alert(self,text):
         if not self.s.telegram_alert_chat_id:
-            log.warning("TELEGRAM_ALERT_CHAT_ID not set; alert:\n%s", text)
-            return
+            return False
+        # ONE Telegram message per outbox entry. Avoid partial multi-message sends.
+        # Long HTML becomes a shorter plain message instead of slicing unbalanced tags.
+        mode = ParseMode.HTML
+        if len(text.encode('utf-16-le'))//2 > 3900:
+            text = unescape(re.sub(r'<[^>]*>','',text))
+            while len(text.encode('utf-16-le'))//2 > 3750:
+                text = text[:-100]
+            text += '\n[Shortened alert. Full analysis is retained in the database.]'
+            mode = None
         try:
-            await self.app.bot.send_message(chat_id=self.s.telegram_alert_chat_id, text=text[:4000],
-                                            parse_mode=ParseMode.HTML, disable_web_page_preview=True)
-        except Exception as e:  # noqa: BLE001
-            log.error("send_alert failed: %s", e)
+            await self.app.bot.send_message(chat_id=self.s.telegram_alert_chat_id,text=text,
+                                           parse_mode=mode,disable_web_page_preview=True)
+            return True
+        except Exception as exc:
+            log.warning('Telegram delivery unconfirmed: %s',type(exc).__name__)
+            return False
 
-    # ---------------- commands
-    async def cmd_start(self, update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
-        await update.message.reply_text(
-            "🧠 Crypto Event Intelligence\n\n/status – providers & key pools\n/stats – pipeline funnel\n"
-            "/performance – model accuracy\n/last – latest alerts\n/keys – key health\n\n"
-            f"Your chat id: {update.effective_chat.id}")
+    async def cmd_start(self,update,context):
+        await update.effective_message.reply_text('Crypto Event Intel: batch-first processing every '
+            f'{self.s.poll_interval} seconds.\n/status /stats /performance /last /keys\n'
+            f'Your chat id: {update.effective_chat.id}')
 
-    async def cmd_status(self, update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
-        lines = ["<b>Providers</b>"]
-        for name, keys in self.router.status().items():
-            ok = sum(1 for k in keys if k["available"])
-            lines.append(f"• {name}: {ok}/{len(keys)} keys available")
-        lines += ["", "<b>Stage models</b>"] + [f"• {m.name}" for m in self.s.stage_models]
-        lines += ["", "<b>Final models</b>"] + [f"• {m.name}" for m in self.s.final_models]
-        await update.message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML)
+    async def cmd_status(self,update,context):
+        lines = [f'Poll: {self.s.poll_interval}s; triage batch <= {self.s.triage_batch_size}; '
+            f'Heavy threshold: {self.s.heavy_min_importance}',
+            f'AI HTTP attempts this cycle: {self.router.budget.attempts}/{self.router.budget.limit}',
+            'Triage sequential fallback: '+', '.join(m.name for m in self.s.triage_models),
+            'Heavy sequential fallback: '+', '.join(m.name for m in self.s.final_models)]
+        await update.effective_message.reply_text('\n'.join(lines)[:3900])
 
-    async def cmd_keys(self, update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
+    async def cmd_stats(self,update,context):
+        await update.effective_message.reply_text('Pipeline totals:\n'+str(self.db.stats())+
+                                                '\nDurable queue:\n'+str(self.db.batch_stats()))
+
+    async def cmd_keys(self,update,context):
         lines = []
-        for name, keys in self.router.status().items():
-            lines.append(f"<b>{name}</b>")
-            for k in keys:
-                st = "✅" if k["available"] else f"⛔ ({k['cooldown_s']}s)"
-                lines.append(f"  #{k['index']} {k['key']} {st} ok={k['ok']} fail={k['fail']}"
-                             + (f"\n     last: {k['last_error'][:80]}" if k["last_error"] and not k["available"] else ""))
-        await update.message.reply_text("\n".join(lines) or "no providers", parse_mode=ParseMode.HTML)
+        for name,keys in self.router.status().items():
+            lines.append(name)
+            for key in keys:
+                lines.append(f"  #{key['index']}: available={key['available']} cooldown={key['cooldown_s']}s")
+        await update.effective_message.reply_text('\n'.join(lines)[:3900] or 'No providers')
 
-    async def cmd_stats(self, update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
-        s = self.db.stats()
-        text = (f"<b>Funnel</b>\nNews ingested: {s['news']}\n  duplicates: {s['duplicates']}\n"
-                f"  updates: {s['updates']}\nEvents: {s['events']}\nAnalyses (passed stage 4): {s['analyses']}\n"
-                f"  critical: {s['critical']}\n  alerted: {s['alerts']}\nPredictions: {s['predictions']}\n"
-                f"Evaluated outcomes: {s['outcomes']}")
-        await update.message.reply_text(text, parse_mode=ParseMode.HTML)
+    async def cmd_performance(self,update,context):
+        rows = self.db.performance_report()
+        text = '\n'.join(f"{r['stage']} {r['model']}: n={r['total']} accuracy={r['accuracy']:.1%}" for r in rows)
+        await update.effective_message.reply_text(text[:3900] or 'No evaluated predictions yet.')
 
-    async def cmd_performance(self, update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
-        rows = sorted(self.db.performance_report(), key=lambda r: (r["stage"], -r["accuracy"]))
-        if not rows:
-            await update.message.reply_text("No evaluated predictions yet.")
-            return
-        lines = ["<b>Model performance (direction accuracy)</b>"]
-        for r in rows:
-            lines.append(f"• {r['stage']} | {r['model']} | n={r['total']} | acc={r['accuracy'] * 100:.0f}% "
-                         f"| score={r['avg_score']:.2f}")
-        await update.message.reply_text("\n".join(lines)[:4000], parse_mode=ParseMode.HTML)
-
-    async def cmd_last(self, update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
-        rows = self.db.recent_analyses(5)
-        if not rows:
-            await update.message.reply_text("No alerts yet.")
-            return
+    async def cmd_last(self,update,context):
         lines = []
-        for a in rows:
-            layer_data = a.final or a.stage5 or a.stage4 or {}
-            assets = layer_data.get("assets", {})
-            summ = ", ".join(f"{t}:{v['direction']}/{v['magnitude']}" for t, v in assets.items())
-            lines.append(f"#{a.id} event {a.event_id} [{a.final_layer}] {summ}")
-        await update.message.reply_text("\n".join(lines))
+        for row in self.db.recent_analyses(5):
+            result = row.final or row.stage5 or row.stage4 or {}
+            lines.append(f"#{row.id} event {row.event_id} [{row.final_layer}] "+str(result.get('verdict_summary',''))[:500])
+        await update.effective_message.reply_text('\n'.join(lines)[:3900] or 'No delivered alerts yet.')

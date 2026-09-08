@@ -1,0 +1,94 @@
+LOCAL REGRESSION REPORT
+57 tests: 52 passed, 5 skipped. Live API and SQLAlchemy integration not executed.
+
+test_alert_failure_never_repeats_analysis (test_batch_pipeline.BatchTests.test_alert_failure_never_repeats_analysis) ... <repo>/tests/test_batch_pipeline.py:89: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  published_at=datetime.utcnow())
+<repo>/tests/test_batch_pipeline.py:149: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  self.news[ident] = NS(id=ident,**vars(r),fetched_at=datetime.utcnow(),event_id=None)
+<repo>/tests/test_batch_pipeline.py:151: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  attempts=0,next_attempt=datetime.utcnow(),triage=None,embedding_cache=None,assignment=None,
+<repo>/tests/test_batch_pipeline.py:157: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  if j.status in {'pending','retry'} and j.next_attempt <= datetime.utcnow() and len(result)<limit:
+<repo>/app/pipeline/orchestrator.py:62: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  now = datetime.utcnow()
+<repo>/tests/test_batch_pipeline.py:184: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  now=datetime.utcnow()
+ok
+test_backlogged_stale_news_stops_without_ai (test_batch_pipeline.BatchTests.test_backlogged_stale_news_stops_without_ai) ... <repo>/tests/test_batch_pipeline.py:330: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  p.db.news[1].published_at=datetime.utcnow()-timedelta(hours=7)
+ok
+test_budget_deferred_without_dropping (test_batch_pipeline.BatchTests.test_budget_deferred_without_dropping) ... <repo>/tests/test_batch_pipeline.py:172: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  j.next_attempt=datetime.utcnow()+timedelta(seconds=s.retry_delay_seconds)
+<repo>/tests/test_batch_pipeline.py:174: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  for j in self.jobs.values(): j.next_attempt=datetime.utcnow()-timedelta(seconds=1)
+ok
+test_cancel_retains_valid_triage (test_batch_pipeline.BatchTests.test_cancel_retains_valid_triage) ... ok
+test_changed_content_same_url_is_not_lost (test_batch_pipeline.BatchTests.test_changed_content_same_url_is_not_lost) ... ok
+test_dead_letter_after_bounded_failures (test_batch_pipeline.BatchTests.test_dead_letter_after_bounded_failures) ... ok
+test_exact_duplicates_zero_extra_calls (test_batch_pipeline.BatchTests.test_exact_duplicates_zero_extra_calls) ... ok
+test_failed_heavy_retry_skips_triage_and_embedding (test_batch_pipeline.BatchTests.test_failed_heavy_retry_skips_triage_and_embedding) ... HEAVY fallback exhausted: all 1 models failed
+Event analysis deferred: RuntimeError
+ok
+test_heavy_schema_failure_falls_through (test_batch_pipeline.BatchTests.test_heavy_schema_failure_falls_through) ... ok
+test_highest_importance_analyzed_first (test_batch_pipeline.BatchTests.test_highest_importance_analyzed_first) ... ok
+test_hundred_low_importance_is_five_screening_calls (test_batch_pipeline.BatchTests.test_hundred_low_importance_is_five_screening_calls) ... ok
+test_multibyte_input_cap (test_batch_pipeline.BatchTests.test_multibyte_input_cap) ... ok
+test_oversized_heavy_context_is_deferred_not_sent (test_batch_pipeline.BatchTests.test_oversized_heavy_context_is_deferred_not_sent) ... Event analysis deferred: ValueError
+ok
+test_partial_response_valid_items_checkpointed (test_batch_pipeline.BatchTests.test_partial_response_valid_items_checkpointed) ... ok
+test_partial_retry_sends_only_missing_ids (test_batch_pipeline.BatchTests.test_partial_retry_sends_only_missing_ids) ... ok
+test_prefilter_uses_no_ai (test_batch_pipeline.BatchTests.test_prefilter_uses_no_ai) ... ok
+test_same_event_heavy_only_once (test_batch_pipeline.BatchTests.test_same_event_heavy_only_once) ... ok
+test_stale_heavy_no_prediction_or_alert (test_batch_pipeline.BatchTests.test_stale_heavy_no_prediction_or_alert) ... ok
+test_content_revision_same_url_and_unique_hash (test_batch_pipeline.DatabaseIntegrationTests.test_content_revision_same_url_and_unique_hash) ... skipped 'SQLAlchemy absent: real persistence integration NOT executed'
+test_cursor_and_recovery_persist (test_batch_pipeline.DatabaseIntegrationTests.test_cursor_and_recovery_persist) ... skipped 'SQLAlchemy absent: real persistence integration NOT executed'
+test_embedding_provenance_blocks_cross_model_matches (test_batch_pipeline.DatabaseIntegrationTests.test_embedding_provenance_blocks_cross_model_matches) ... skipped 'SQLAlchemy absent: real persistence integration NOT executed'
+test_finalization_rollback (test_batch_pipeline.DatabaseIntegrationTests.test_finalization_rollback) ... skipped 'SQLAlchemy absent: real persistence integration NOT executed'
+test_real_pipeline_atomic_dedup_and_outbox (test_batch_pipeline.DatabaseIntegrationTests.test_real_pipeline_atomic_dedup_and_outbox) ... skipped 'SQLAlchemy absent: real persistence integration NOT executed'
+test_archive_url (test_batch_pipeline.PrefilterTests.test_archive_url) ... ok
+test_clear_unrelated (test_batch_pipeline.PrefilterTests.test_clear_unrelated) ... ok
+test_critical_prediction_title_preserved (test_batch_pipeline.PrefilterTests.test_critical_prediction_title_preserved) ... ok
+test_future (test_batch_pipeline.PrefilterTests.test_future) ... <repo>/tests/test_batch_pipeline.py:229: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  def test_future(self):self.assertEqual(self.f.check(raw(published_at=datetime.utcnow()+timedelta(hours=2))).reason,'future_timestamp')
+ok
+test_macro_preserved (test_batch_pipeline.PrefilterTests.test_macro_preserved) ... ok
+test_missing_timestamp_configurable (test_batch_pipeline.PrefilterTests.test_missing_timestamp_configurable) ... ok
+test_multilingual_preserved (test_batch_pipeline.PrefilterTests.test_multilingual_preserved) ... ok
+test_promo (test_batch_pipeline.PrefilterTests.test_promo) ... ok
+test_stale (test_batch_pipeline.PrefilterTests.test_stale) ... <repo>/tests/test_batch_pipeline.py:228: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  def test_stale(self):self.assertEqual(self.f.check(raw(published_at=datetime.utcnow()-timedelta(hours=7))).reason,'stale')
+ok
+test_timezone (test_batch_pipeline.PrefilterTests.test_timezone) ... ok
+test_tracking_cleaned (test_batch_pipeline.PrefilterTests.test_tracking_cleaned) ... ok
+test_unfamiliar_subject_preserved (test_batch_pipeline.PrefilterTests.test_unfamiliar_subject_preserved) ... ok
+test_429_rotates_only_rate_limited_key (test_batch_pipeline.TransportTests.test_429_rotates_only_rate_limited_key) ... [test] key#1 *** failed -> cooldown 30s (rate limit) | HTTP 429
+ok
+test_bad_request_does_not_try_every_key (test_batch_pipeline.TransportTests.test_bad_request_does_not_try_every_key) ... ok
+test_embedding_missing_row_rejected (test_batch_pipeline.TransportTests.test_embedding_missing_row_rejected) ... ok
+test_long_telegram_html_not_cut_mid_tag (test_batch_pipeline.TransportTests.test_long_telegram_html_not_cut_mid_tag) ... ok
+test_native_embedding_is_one_http_for_many (test_batch_pipeline.TransportTests.test_native_embedding_is_one_http_for_many) ... ok
+test_retry_counted_and_budget_enforced (test_batch_pipeline.TransportTests.test_retry_counted_and_budget_enforced) ... ok
+test_telegram_success_failure_and_missing_chat (test_batch_pipeline.TransportTests.test_telegram_success_failure_and_missing_chat) ... Telegram delivery unconfirmed: RuntimeError
+ok
+test_budget (test_batch_pipeline.ValidationTests.test_budget) ... ok
+test_duplicate_and_unknown_ids (test_batch_pipeline.ValidationTests.test_duplicate_and_unknown_ids) ... ok
+test_embedding_validation (test_batch_pipeline.ValidationTests.test_embedding_validation) ... ok
+test_fixed_schedule (test_batch_pipeline.ValidationTests.test_fixed_schedule) ... ok
+test_invalid_facts (test_batch_pipeline.ValidationTests.test_invalid_facts) ... ok
+test_invalid_impact (test_batch_pipeline.ValidationTests.test_invalid_impact) ... ok
+test_malformed_enum_types_are_invalid_not_exceptions (test_batch_pipeline.ValidationTests.test_malformed_enum_types_are_invalid_not_exceptions) ... ok
+test_model_parser_deduplicates (test_batch_pipeline.ValidationTests.test_model_parser_deduplicates) ... ok
+test_nan_and_bool_scores (test_batch_pipeline.ValidationTests.test_nan_and_bool_scores) ... ok
+test_reverse_price_range (test_batch_pipeline.ValidationTests.test_reverse_price_range) ... ok
+test_strict_event_identity (test_batch_pipeline.ValidationTests.test_strict_event_identity) ... ok
+test_unknown_type (test_batch_pipeline.ValidationTests.test_unknown_type) ... ok
+test_valid (test_batch_pipeline.ValidationTests.test_valid) ... ok
+test_valid_empty_impact (test_batch_pipeline.ValidationTests.test_valid_empty_impact) ... ok
+test_zero_and_novel_numbers (test_batch_pipeline.ValidationTests.test_zero_and_novel_numbers) ... ok
+
+----------------------------------------------------------------------
+Ran 57 tests in 0.196s
+
+OK (skipped=5)
+Test doubles: dotenv loader, httpx transport, Event annotation only (NOT an ORM substitute), feedparser import (RSS parsing is not integration-tested), Telegram transport
+SQLAlchemy integration: SKIPPED: dependency absent

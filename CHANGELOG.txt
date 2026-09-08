@@ -1,0 +1,233 @@
+CRYPTO EVENT INTEL: BATCH-FIRST REFACTOR
+Delivery: 2026-09-07
+
+SCOPE
+Implemented the approved 16-core-file change set: 12 existing files rewritten/extended,
+4 new core files added. The ZIP contains the complete reconstructed application source,
+main.py, original requirements and export utilities, configuration template, regression
+tests, README, this changelog, and captured test results. Nested stale exports and old
+scratch scripts inside exports were not treated as canonical application source.
+No live deployment, account changes, news retrieval, or API requests with user credentials
+were performed. No .env secrets, database, Telegram session, or API keys are included.
+
+THE CENTRAL CHANGE
+Old nominal pre-Heavy path for a new, relevant article:
+  embedding + facts + 5 relevance calls + 5 importance calls = 12 requests per article.
+New path:
+  free prefilter + persistent hash dedup -> one bounded triage call for up to 20 articles
+  -> native batch embeddings for importance >= 7 -> event-level Heavy only.
+Relevance, importance and facts are extracted together, not by separate model fan-outs.
+Heavy is intentionally per EVENT, not per arbitrary collection of unrelated headlines.
+
+MODIFIED EXISTING FILES (12)
+
+1. app/config.py
+   - Default polling interval is 600 seconds, not 120.
+   - Added explicit batch size, input-byte/output-token caps, embedding batch size,
+     HTTP request budget, key attempt limit, retry limits and cycle/source deadlines.
+   - Added freshness/unknown-date controls, blocked domains, optional Parallel toggle,
+     event identity window and bounded event candidate retrieval.
+   - TRIAGE_MODELS is a sequential fallback list. Legacy stage settings remain compatible
+     but no longer control production per-article voting.
+   - Invalid configuration is rejected explicitly. Existing .env values still win:
+     change an old POLL_INTERVAL_SECONDS=120 to 600 yourself before launch.
+
+2. app/db/models.py
+   - Preserved existing table definitions and historical records.
+   - Added BatchJob for durable queue state and cached stage results.
+   - Added AlertOutbox for independent delivery retry.
+   - Added SourceCursor for Telegram progress.
+   - Added EventVector for embedding-model/dimension provenance.
+   - All schema additions are new tables; no destructive ALTER/DROP migration.
+
+3. app/db/repository.py
+   - Preserved historical read/reporting/observer APIs.
+   - Enabled SQLite foreign keys, WAL and a busy timeout.
+   - Added durable enqueue, claim, checkpoint, defer, restart recovery and dead letters.
+   - Normalized content hash is unique for queued input. URL alone no longer causes
+     a changed article to be ignored.
+   - Event creation/update, NewsItem assignment and job checkpoint are atomic.
+   - Analysis, predictions, outbox and group completion are committed atomically.
+   - Added provenance-aware candidate lookup and persisted Telegram cursors.
+   - Delivery state is updated only after confirmed Telegram success.
+
+4. app/pipeline/orchestrator.py
+   - Replaced the old Stage0 -> five-model Stage1 -> five-model Stage2 production path.
+   - Triage first, then embeddings only for kept articles meeting Heavy importance.
+   - Valid partial results persist before model fallback or cancellation.
+   - Embedding batches and cached vectors avoid one embedding request per article.
+   - Event assignment runs serially to prevent concurrent within-cycle duplicate events.
+   - New/updated records for the same event share one Heavy analysis in that drain.
+   - Higher-importance event groups are analyzed first when the budget is tight.
+   - Cached Heavy output is tied to exact grouped job IDs; revised input is not served
+     an unrelated cached result.
+   - Failed model work is deferred; budget/deadline interruption does not consume a
+     failure attempt. Stale backlog is stopped before spending further AI requests.
+   - Heavy context includes structured evidence, event state, history and market data,
+     with a bounded fallback and a strict no-send guard if context still exceeds budget.
+   - Valid empty-asset abstentions are stored rather than retried forever.
+   - STALE/ALREADY_PRICED analyses create no new predictions or alerts.
+   - Delivery retry is separated from AI processing through the outbox.
+
+5. app/pipeline/stage0_dedup.py
+   - Stage0 no longer performs individual embedding or fact-extraction calls.
+   - Requires prepared, validated facts and a batch embedding.
+   - Matching requires consistent entity, action, target, event type, compatible assets,
+     compatible stated dates, a recent event and high vector similarity.
+   - Vector similarity or a shared asset alone cannot merge unrelated events.
+   - Fixed zero-to-zero numeric comparisons and preserved changed numerical claims.
+   - Protects confirmed/completed/denied events from a generic REPORTED downgrade.
+   - Restores event assignment from its durable checkpoint after retry/restart.
+   - Direct legacy Stage0.run(raw) is deliberately rejected; use Pipeline's batch path.
+
+6. app/providers/base.py
+   - Introduced a shared per-cycle AI HTTP attempt budget; retries/key switches count.
+   - 429 respects Retry-After and cools only the affected key before trying another
+     authorized available key, up to MAX_KEYS_PER_REQUEST.
+   - 401/403 are key-specific failures. 400/404 do not exhaust every account key.
+   - Bounded transient retries occur on the same key; 5xx/network failures do not
+     trigger a provider-wide account/key retry storm.
+   - Exhausted/cooling pools return promptly instead of blocking the ingestion cycle.
+   - Response bodies are not included in provider errors.
+
+7. app/providers/gemini.py
+   - Added actual synchronous batchEmbedContents HTTP requests, not asyncio.gather
+     over N independent embedding calls.
+   - Uses embedContentConfig.outputDimensionality, validates row count, dimensions,
+     finite values and nonzero norms; normalizes locally.
+   - Keeps separate local embedding/chat pools while sharing the total AI budget.
+   - Added stricter empty/blocked/truncated generation-response handling.
+
+8. app/providers/router.py
+   - Shared budget reset/reporting for each scheduled cycle.
+   - Batched embedding routing and schema-aware sequential Heavy fallback.
+   - Bad JSON/invalid Heavy schemas cannot be mistaken for success.
+   - Temporary model cooldown after invalid request/model responses.
+   - Preserved original configurable Heavy fallback ordering and unavailable-provider
+     skipping. No simultaneous five-model triage consensus in production.
+   - Added explicit untrusted-input instructions and sanitized key status output.
+
+9. app/sources/ingestor.py
+   - Collect sources concurrently with per-source deadlines; persist each item before AI.
+   - One batch drain per cycle, not one pipeline coroutine per news item.
+   - Fixed start-to-start polling slots, overall cycle deadline and no overlapping runs.
+   - Missed slots are skipped rather than creating catch-up request storms.
+   - Per-directory process lock and interrupted-job recovery.
+   - Durable Telegram cursor wrapper: bounded first-history load, then oldest-first
+     pagination with acknowledge-after-persistence semantics.
+   - Logs per-cycle AI attempts by kind plus durable queue status.
+
+10. app/sources/parallel_search.py
+    - Optional source, no mandatory key crash when disabled.
+    - One search request per cycle with a timestamped discovery objective.
+    - Uses returned excerpts; removed unconditional full-article fetching/ScraperAPI
+      traffic before filtering.
+    - Central prefilter/hash handling replaces conflicting URL-only dedup rules.
+
+11. app/sources/rss.py
+    - Added explicit HTTP timeouts, response size cap, ETag/Last-Modified conditional GETs.
+    - Parses UTC timestamps correctly using calendar.timegm, not host-local mktime.
+    - Does not arbitrarily truncate each feed to 40 entries; central freshness and
+      content-hash checks determine eligible input.
+    - Commits HTTP validators only after all yielded items have been persisted.
+
+12. app/telegram/bot.py
+    - send_alert returns explicit confirmed success/failure.
+    - Missing chat ID and send failures do not mark an analysis alerted.
+    - Oversized HTML becomes safely shortened plain text; no mid-tag truncation.
+    - Runtime commands show the new batch settings and durable queue state.
+    - Status/statistics/key commands restricted to the configured alert chat.
+    - /start remains public to obtain a chat ID; key status hides key fragments.
+
+ADDED CORE FILES (4)
+
+13. app/pipeline/batch_triage.py
+    - Batch prompt combining facts, relevance and importance.
+    - Limits both article count and serialized UTF-8 input size.
+    - Per-item ID/schema validation, duplicate/unknown ID rejection, numeric/enum checks.
+    - Fallback includes only missing/invalid items, not successful neighbors.
+    - Immediate per-item checkpoint callback for partial results.
+
+14. app/sources/prefilter.py
+    - Free timestamp/freshness/future-date checks; UTC normalization.
+    - URL/obvious listing/promotional/evergreen/unrelated-noise filters.
+    - Preserves macro/security events and unfamiliar assets/languages conservatively.
+    - Unknown subject != irrelevant; uncertain items proceed to batched AI screening.
+
+15. tests/test_batch_pipeline.py
+    - No-network regression suite for batching, partial results, schema failures,
+      identical content, changed URL content, native embedding requests, event grouping,
+      priority order, request caps, retry/recovery, stale backlog, oversized context,
+      Telegram success/failure, and key rotation behavior.
+    - Includes real SQLAlchemy integration cases, automatically skipped when its runtime
+      dependency is absent. Test doubles are explicitly identified in the report.
+
+16. .env.example
+    - Documented defaults for the full batch-first runtime and credential placeholders.
+    - Parallel disabled in the template; enable it explicitly if desired.
+    - No real credentials embedded.
+
+SUPPORTING DELIVERABLES
+README.md: architecture, setup, upgrade, tuning, dead-letter inspection/requeue,
+provider references, test status and known limitations.
+TEST_RESULTS.txt: captured local regression output and test-double disclosure.
+CHANGELOG.txt: this file, also delivered separately.
+FILE_MANIFEST.json: relative paths, sizes and SHA-256 checksums for archive verification.
+
+VALIDATION PERFORMED
+- 48 Python files parsed/compiled successfully under Python 3.12.
+- 57 regression tests discovered: 52 passed, 5 skipped; no failing tests.
+- The five skipped tests require SQLAlchemy and cover real persistence behavior:
+  pipeline/outbox integration, cursor/recovery, hash/revision dedup,
+  embedding provenance and transaction rollback.
+- Other tests exercised production logic using explicitly declared transport/import
+  doubles and an in-memory repository double. They are unit/simulation tests, not
+  successful live provider calls or verified production migrations.
+- All 16 core changes verified against the canonical supplied source.
+- ZIP integrity and manifest hashes checked after packaging.
+
+LOCAL SIMULATED REQUEST SCENARIOS
+- 100 distinct short low-importance inputs fitting groups of 20:
+  5 triage calls, 0 embeddings, 0 Heavy calls.
+- 20 distinct inputs with identical extracted event facts:
+  1 triage call + 1 native embedding batch + 1 Heavy call.
+- 100 important distinct inputs with a 7-attempt cap:
+  5 triage + 2 embedding attempts; Heavy remains checkpointed for subsequent cycles.
+These are mocked scenarios, NOT production savings or quality guarantees.
+Actual request/token costs depend on lengths, filter yield, quota accounting,
+invalid responses, retries and the number of genuinely distinct important events.
+
+KNOWN LIMITS AND DEPLOYMENT NOTES
+- The execution sandbox has no internet access and did not have the required runtime
+  libraries. Live API tests and real SQLAlchemy persistence integration were not run.
+  Install requirements, run the full suite and smoke-test a small real feed first.
+- Gemini embedding batching was checked against Google's public documentation:
+  https://ai.google.dev/api/embeddings
+  https://ai.google.dev/gemini-api/docs/embeddings
+  https://ai.google.dev/gemini-api/docs/models/gemini-embedding-2
+  Generation model IDs were retained/configurable from the supplied snapshot;
+  verify those IDs and account access in your own provider dashboards.
+- Fewer HTTP requests does not imply proportionally lower billed tokens or increased
+  quota. This is not the asynchronous Batch API and does not claim its price discount.
+- Defaults discover over a 6-hour overlap, while polling every 10 minutes. Persistent
+  hashes prevent repeated processing. Unknown publication times pass by default;
+  enable REQUIRE_PUBLISHED_AT if you prefer strict timestamp requirements.
+- Strict matching avoids many incorrect merges but can miss paraphrased identities.
+  Novelty/relevance are heuristic and should be calibrated with labeled examples.
+  A single triage model is cheaper but is not equivalent to five-model consensus.
+- Low-importance news remains archived as NewsItem/BatchJob, without creating an Event.
+- Old embeddings without model provenance are not silently mixed with new vectors.
+  Existing historical hashes/analyses/events remain; old pending jobs are not replayed
+  automatically. Review interrupted legacy work separately before rollout.
+- Work over the cycle budget is deferred, not guaranteed to finish within ten minutes.
+  Overall deadlines avoid overlaps; CPU/DB stalls can still cause a missed polling slot.
+- Telegram delivery is at least once. Ambiguous send timeouts/crash windows can produce
+  a duplicate message, but retrying delivery does not repeat AI analysis.
+- The process lock is per repo working directory, not a distributed database lease.
+  Run one worker only, including across containers or different directories sharing DB_URL.
+- Parallel now relies on excerpts. No guarantee of full-article evidence or exhaustive
+  news coverage. Telegram initial history is capped at 100 messages per channel.
+- Existing observer/price/performance modules were retained. Their horizon timing,
+  delayed spot observation and legacy per-model attribution limits are not fixed by
+  this batching refactor. Financial forecasts remain uncertain; no trades are executed.
+- There is no automatic data retention/deletion policy; monitor database growth.

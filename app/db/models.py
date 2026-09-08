@@ -151,3 +151,41 @@ class ModelPerformance(Base):
 
 Index("ix_perf_key", ModelPerformance.model_name, ModelPerformance.stage,
       ModelPerformance.event_type, ModelPerformance.asset, unique=True)
+
+# Additive schema: existing tables and historical data are never dropped/altered.
+class BatchJob(Base):
+    __tablename__ = 'batch_jobs'
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    news_id: Mapped[int] = mapped_column(ForeignKey('news_items.id'), unique=True)
+    content_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    status: Mapped[str] = mapped_column(String(24), default='pending', index=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    next_attempt: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    triage: Mapped[dict] = mapped_column(JSON, nullable=True)
+    embedding_cache: Mapped[dict] = mapped_column(JSON, nullable=True)
+    assignment: Mapped[dict] = mapped_column(JSON, nullable=True)
+    heavy_cache: Mapped[dict] = mapped_column(JSON, nullable=True)
+    analysis_id: Mapped[int] = mapped_column(ForeignKey('analyses.id'), nullable=True)
+    last_error: Mapped[str] = mapped_column(Text, default='')
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+class AlertOutbox(Base):
+    __tablename__ = 'alert_outbox'
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    analysis_id: Mapped[int] = mapped_column(ForeignKey('analyses.id'), unique=True)
+    text: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(24), default='pending', index=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    next_attempt: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    last_error: Mapped[str] = mapped_column(Text, default='')
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+class SourceCursor(Base):
+    __tablename__ = 'source_cursors'
+    name: Mapped[str] = mapped_column(String(256), primary_key=True)
+    value: Mapped[int] = mapped_column(Integer, default=0)
+
+class EventVector(Base):
+    __tablename__ = 'event_vector_models'
+    event_id: Mapped[int] = mapped_column(ForeignKey('events.id'), primary_key=True)
+    model_key: Mapped[str] = mapped_column(String(256), index=True)

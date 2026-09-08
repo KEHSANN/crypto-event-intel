@@ -1,22 +1,37 @@
 import asyncio
-import logging
+import random
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from typing import Optional
-
 import httpx
+from .key_pool import KeyExhausted, KeyPool
 
-from .key_pool import KeyExhausted, KeyPool, KeyStatus
+class BudgetExceeded(RuntimeError):
+    pass
 
-log = logging.getLogger(__name__)
+@dataclass
+class RequestBudget:
+    limit: int
+    attempts: int = 0
+    counts: dict = field(default_factory=dict)
 
+    def take(self, kind):
+        # No await: atomic within the single asyncio worker/event loop.
+        if self.attempts >= self.limit:
+            raise BudgetExceeded('AI HTTP request budget exhausted')
+        self.attempts += 1
+        self.counts[kind] = self.counts.get(kind,0) + 1
+
+    def reset(self):
+        self.attempts = 0
+        self.counts.clear()
 
 class ProviderError(Exception):
-    def __init__(self, message: str, status_code: Optional[int] = None, key_related: bool = True):
+    def __init__(self, message, status_code=None, key_related=False, retry_after=None):
         super().__init__(message)
-        self.status_code = status_code
-        self.key_related = key_related   # اگر False باشد، عوض‌کردن کلید کمکی نمی‌کند
-
+        self.status_code, self.key_related, self.retry_after = status_code, key_related, retry_after
 
 @dataclass
 class LLMResponse:
@@ -25,74 +40,94 @@ class LLMResponse:
     latency_ms: int
     key_index: int
 
-
 class BaseProvider:
-    name: str = "base"
-
-    def __init__(self, pool: KeyPool, timeout: float = 90.0, max_concurrency: int = 6):
+    name = 'base'
+    def __init__(self, pool: KeyPool, timeout=75.0, max_concurrency=2):
         self.pool = pool
         self.client = httpx.AsyncClient(timeout=timeout)
         self.semaphore = asyncio.Semaphore(max_concurrency)
+        self.budget = None
+        self.max_keys = 3
+        self.transient_retries = 1
 
-    async def close(self) -> None:
+    async def close(self):
         await self.client.aclose()
 
-    # ---- به‌وسیله زیرکلاس پیاده می‌شود ----
-    async def _chat_once(self, key: str, model_id: str, system: str, user: str,
-                         temperature: float, max_tokens: int, json_mode: bool) -> str:
+    async def _chat_once(self, key, model_id, system, user, temperature, max_tokens, json_mode):
         raise NotImplementedError
 
-    # ---- failover عمومی روی کلیدها ----
-    async def _with_failover(self, fn, *, what: str):
-        """
-        fn(key: str) -> result
-        روی کلیدهای سالم به ترتیب اولویت اجرا می‌کند؛ روی خطاهای مربوط به کلید (429/401/403/5xx/network)
-        کلید بعدی را امتحان می‌کند.
-        """
-        attempts = 0
-        while attempts < 2:
-            attempts += 1
-            keys = self.pool.available()
-            if not keys:
-                wait = self.pool.seconds_until_next_available()
-                if wait <= 20:
-                    log.info("[%s] all keys cooling down, waiting %.0fs", self.name, wait)
-                    await asyncio.sleep(wait + 0.5)
+    async def _call_with_transient_retry(self, fn, key, *, what, retries=None):
+        retries = self.transient_retries if retries is None else retries
+        for attempt in range(retries+1):
+            try:
+                async with self.semaphore:
+                    if self.budget:
+                        self.budget.take(self.name+(' embedding' if what=='embed' else ' chat'))
+                    return await fn(key)
+            except (httpx.TimeoutException,httpx.NetworkError,httpx.RemoteProtocolError):
+                if attempt == retries:
+                    raise
+            except ProviderError as exc:
+                if not (exc.status_code == 408 or (exc.status_code is not None and 500 <= exc.status_code <= 599)) or attempt == retries:
+                    raise
+            await asyncio.sleep(min(8.0, 1.5*2**attempt) + random.uniform(0,0.5))
+
+    async def _with_failover(self, fn, *, what, pool=None):
+        active_pool = pool if pool is not None else self.pool
+        keys = active_pool.available()[:self.max_keys]
+        # Never block the ingestion worker waiting for a quota reset.
+        if not keys:
+            raise KeyExhausted(f'{active_pool.provider}: no key available; retry later')
+        last = None
+        for ks in keys:
+            if not ks.is_available():
+                continue
+            try:
+                result = await self._call_with_transient_retry(fn, ks.key, what=what)
+                active_pool.mark_success(ks)
+                return result, ks
+            except ProviderError as exc:
+                last = exc
+                if exc.status_code in {401,403,429}:
+                    # Do not log response bodies or key fragments.
+                    active_pool.mark_failure(ks,exc.status_code,'HTTP '+str(exc.status_code))
+                    if exc.status_code == 429 and exc.retry_after is not None:
+                        with active_pool._lock:
+                            ks.cooldown_until = max(ks.cooldown_until,time.time()+exc.retry_after)
                     continue
-                raise KeyExhausted(f"[{self.name}] all {len(self.pool)} keys unavailable ({what})")
-            last_err: Optional[Exception] = None
-            for ks in keys:
-                try:
-                    async with self.semaphore:
-                        result = await fn(ks.key)
-                    self.pool.mark_success(ks)
-                    return result, ks
-                except ProviderError as e:
-                    last_err = e
-                    if not e.key_related:
-                        raise
-                    self.pool.mark_failure(ks, e.status_code, str(e))
-                except (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError) as e:
-                    last_err = e
-                    self.pool.mark_failure(ks, None, f"network: {e}")
-            if last_err and attempts >= 2:
-                raise KeyExhausted(f"[{self.name}] every key failed ({what}): {last_err}")
-        raise KeyExhausted(f"[{self.name}] no key available ({what})")
+                # 400/404/schema errors are not fixed by exhausting every key.
+                # Transient server retries also do not spill onto other accounts.
+                raise
+            except (httpx.TimeoutException,httpx.NetworkError,httpx.RemoteProtocolError):
+                raise
+        if last:
+            raise last
+        raise KeyExhausted(f'{active_pool.provider}: no key available')
 
-    async def chat(self, model_id: str, system: str, user: str, *, temperature: float = 0.1,
-                   max_tokens: int = 1200, json_mode: bool = True) -> LLMResponse:
-        t0 = time.time()
-
-        async def _call(key: str) -> str:
-            return await self._chat_once(key, model_id, system, user, temperature, max_tokens, json_mode)
-
-        text, ks = await self._with_failover(_call, what=model_id)
-        return LLMResponse(text=text, model=model_id, latency_ms=int((time.time() - t0) * 1000), key_index=ks.index)
+    async def chat(self, model_id, system, user, *, temperature=0.1, max_tokens=1200, json_mode=True):
+        started = time.monotonic()
+        async def call(key):
+            return await self._chat_once(key,model_id,system,user,temperature,max_tokens,json_mode)
+        text, ks = await self._with_failover(call,what=model_id)
+        return LLMResponse(text,model_id,int((time.monotonic()-started)*1000),ks.index)
 
     @staticmethod
-    def _raise_for_status(resp: httpx.Response, provider: str) -> None:
+    def _raise_for_status(resp, provider):
         if resp.status_code < 400:
             return
-        body = resp.text[:300]
-        key_related = resp.status_code in (401, 403, 429) or resp.status_code >= 500
-        raise ProviderError(f"{provider} HTTP {resp.status_code}: {body}", resp.status_code, key_related)
+        retry = None
+        value = resp.headers.get('Retry-After')
+        if value:
+            try:
+                retry = max(0,float(value))
+            except ValueError:
+                try:
+                    at = parsedate_to_datetime(value)
+                    if at.tzinfo is None:
+                        at = at.replace(tzinfo=timezone.utc)
+                    retry = max(0,(at-datetime.now(timezone.utc)).total_seconds())
+                except (ValueError,TypeError,OverflowError):
+                    pass
+        # Error text may contain input content or credentials: status only.
+        raise ProviderError(f'{provider} HTTP {resp.status_code}',resp.status_code,
+                            resp.status_code in {401,403,429},retry)

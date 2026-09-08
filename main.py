@@ -41,9 +41,9 @@ async def main() -> None:
         for t in tasks:
             t.cancel()
         await bot.stop()
+        await ingestor.close()
         await router.close()
         await prices.close()
-
 
 if __name__ == "__main__":
     try:
