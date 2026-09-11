@@ -1,0 +1,23 @@
+نمونه ساختگی برای نمایش رفتار کد، نه خروجی provider زنده یا تأیید خبر.
+نمونه دوم با آستانه پیش‌فرض MEDIUM ارسال نمی‌شود چون LOW است.
+
+NeuroPulse | EVENT #66 [UPDATE]
+Cronos rollback after Tectonic exploit recovered funds.
+SECURITY_INCIDENT | Importance: 8.0/10 | 2 article(s)
+Evidence in analysis: 2 articles, 2 publisher(s); independence not verified.
+Qualitative event analysis, not a calibrated price forecast.
+
+CRO: Bearish | HIGH
+Expected return: N/A (no calibrated estimator)
+Model Agreement: N/A (single model)
+Model confidence: 0.72 (subjective, uncalibrated) | Watch: 6h
+
+Reported evidence (not independently verified):
+Article 1: Cronos recovered funds.
+
+Hypothesized mechanism: Trust concerns may reduce demand.
+Qualitative impact (model inference): Potential bearish sentiment, not measured selling.
+Counter-risk: Recovery could mitigate losses.
+Risk: Recovery could offset loss.
+coindesk.com
+decrypt.co

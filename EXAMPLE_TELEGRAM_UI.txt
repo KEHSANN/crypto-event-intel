@@ -1,0 +1,456 @@
+========================================================================
+1) ALERT (channel + subscriber delivery)
+========================================================================
+🚨 CRITICAL EVENT
+🧠 NeuroPulse · EVENT #88 · NEW
+━━━━━━━━━━━━━━
+🔐 SECURITY INCIDENT
+$320M Liquid Network Hack
+
+🔥 Importance: 9.0/10
+🚨 Alert: CRITICAL (score 8.4)
+🆕 Novelty: NEW
+₿ BTC 🔴 Bearish
+⚠️ Price impact: HIGH
+📐 Expected return: N/A (no calibrated estimator)
+🤝 Model Agreement: N/A (single model)
+🎯 Confidence: 0.62 (subjective, uncalibrated) · ⏱ Watch: 3h
+━━━━━━━━━━━━━━
+🧠 AI Verdict
+A bridge exploit drained a large amount of collateral from Liquid Network. Blockstream confirmed the incident and paused peg-outs.
+
+📌 Hypothesized mechanism: Recovered collateral may be liquidated into spot books.
+📊 Qualitative impact (model inference): Short term pressure on BTC liquidity and sentiment.
+⚠️ Counter-risk: Funds may be returned; attribution is unconfirmed.
+⚠️ Risk: Attribution unconfirmed.
+⚠️ Risk: Exchange exposure unclear.
+
+🔎 Reported evidence (not independently verified):
+1. Article 3: Blockstream confirmed peg-outs are paused.
+2. Article 5: On-chain trackers put the loss near $320M.
+━━━━━━━━━━━━━━
+📅 Published: 2026-09-09 11:24 UTC
+🕐 Detected: 2026-09-09 14:18 UTC
+🌐 Sources: 3 article(s), 3 publisher(s) · independence not verified
+ℹ️ Qualitative event analysis, not a calibrated price forecast.
+🔗 coindesk.com · decrypt.co · theblock.co
+------------------------------------------------------------------------
+[🔎 Full Event]  [📊 Related]
+[🔔 Watch Event]
+
+========================================================================
+2) USER DASHBOARD (/start)
+========================================================================
+🧠 NeuroPulse
+🟢 System Status: Online
+📡 Market Intelligence: Active
+⏱ Last update: 2m ago
+🔔 Alerts today: 7
+📊 Subscription: 💎 PRO · 21d left
+👁 Watchlist hits today: 2
+------------------------------------------------------------------------
+[📰 Latest Alerts]  [🔥 Critical Events]
+[📊 Market Overview]  [🔎 Search Events]
+[📈 My Watchlist]  [⚙️ Settings]
+[💳 Subscription]  [❓ Help]
+[🛡️ Admin Panel]
+
+========================================================================
+3) LATEST ALERTS
+========================================================================
+📰 Latest Alerts
+23 result(s) · page 1/5
+━━━━━━━━━━━━━━
+🚨 🔐 #88 $320M Liquid Network Hack
+    🔥 9.0/10 · CRITICAL · 2h ago
+🔥 ⚖️ #87 SEC delays spot ETH ETF decision
+    🔥 6.4/10 · HIGH · 5h ago
+🟡 🏦 #86 BlackRock files amended S-1
+    🔥 7.1/10 · NORMAL · 8h ago
+------------------------------------------------------------------------
+[#88 · $320M Liquid Network Hack]
+[#87 · SEC delays spot ETH ETF deci]
+[#86 · BlackRock files amended S-1]
+[· 1/5 ·]  [▶]
+[🏠 Dashboard]
+
+========================================================================
+4) EVENT VIEW
+========================================================================
+🔐 EVENT #88 · 🚨 CRITICAL
+$320M Liquid Network Hack
+━━━━━━━━━━━━━━
+🏷 Type: SECURITY INCIDENT
+🔥 Importance: 9.0/10
+🆕 Novelty: NEW
+📄 Articles: 3
+🌐 Sources: 3
+📌 Status: REPORTED
+🪙 Assets: BTC
+🕐 Created: 2026-09-09 10:42 UTC
+♻️ Updated: 2026-09-09 11:42 UTC
+━━━━━━━━━━━━━━
+🧠 AI Verdict
+A bridge exploit drained a large amount of collateral from Liquid Network. Blockstream confirmed the incident and paused peg-outs.
+------------------------------------------------------------------------
+[🔎 Full Event]  [🔗 Sources]
+[📊 Related Events]  [🔔 Watch Event]
+[◀ Back]
+[🏠 Dashboard]
+
+========================================================================
+5) SETTINGS
+========================================================================
+⚙️ Settings
+━━━━━━━━━━━━━━
+🔔 Alerts: ON
+🔥 Minimum priority: NORMAL
+🪙 Assets: BTC
+📂 Event types: All
+🌍 Regions: Global
+🌐 Language: EN
+━━━━━━━━━━━━━━
+📊 Plan: PRO · floor NORMAL · real-time
+------------------------------------------------------------------------
+[🔔 Alerts: ON]
+[🪙 Assets]  [📂 Event Types]
+[🔥 Minimum Priority]  [🔒 🌍 Regions]
+[🌐 Language]  [🔒 🧠 Advanced]
+[🏠 Dashboard]
+
+========================================================================
+6) SETTINGS > ASSETS
+========================================================================
+🪙 Assets
+━━━━━━━━━━━━━━
+Pick the exposure you care about. Nothing selected means all assets.
+
+Selected: BTC
+------------------------------------------------------------------------
+[✅ ₿ BTC]  [▫️ Ξ ETH]
+[▫️ 💵 Stablecoins]  [▫️ 🪙 Other]
+[♻️ Clear (all)]
+[◀ Back]
+[🏠 Dashboard]
+
+========================================================================
+7) SUBSCRIPTION
+========================================================================
+💳 Subscription
+━━━━━━━━━━━━━━
+Plan: 💎 PRO
+Status: ACTIVE
+Expires: 2026-09-30 11:42 UTC
+Days left: 21
+━━━━━━━━━━━━━━
+▫️ 🆓 FREE
+    30m delay · 5/day · from HIGH
+✅ 💎 PRO · 29/mo
+    real-time · unlimited · from NORMAL
+    full_analysis, realtime, related_events, search, watchlist
+▫️ 👑 ELITE · 99/mo
+    real-time · unlimited · from LOW
+    advanced_intelligence, custom_filters, full_analysis, priority_critical, realtime, related_events, search, watchlist
+------------------------------------------------------------------------
+[🔄 Refresh]
+[🏠 Dashboard]
+
+========================================================================
+8) HELP
+========================================================================
+❓ NeuroPulse Help
+━━━━━━━━━━━━━━
+NeuroPulse monitors:
+📰 Crypto News
+🔐 Security Incidents
+⚖️ Regulation
+🏦 ETF & Institutional Activity
+📈 Market Events
+🌍 Macro Events
+━━━━━━━━━━━━━━
+Importance ≠ Price Impact
+Importance measures how material an event is. It is NOT a price prediction. A $300M exploit can be importance 9 with LOW expected price movement, and still deserve your attention.
+━━━━━━━━━━━━━━
+Severity
+🚨 Critical · 🔥 High · 🟡 Normal · 🔵 Low · ℹ️ Info
+
+Commands
+/start · /dashboard · /alerts · /search <text> · /watchlist
+/settings · /subscription · /help · /myid
+━━━━━━━━━━━━━━
+ℹ️ Every analysis is qualitative and uncalibrated. Nothing here is financial advice.
+------------------------------------------------------------------------
+[🏠 Dashboard]
+
+========================================================================
+9) ADMIN HOME
+========================================================================
+🛡️ NeuroPulse Admin
+━━━━━━━━━━━━━━
+👥 Users: 1248 · 🟢 932 · 💳 536 · ⌛ 221
+🔔 Alerts today: 18 sent · 2 pending · 1 failed
+📰 Events today: 34
+📡 Pipeline: 🟢 OK
+🤖 Final model: nvidia:moonshotai/kimi-k3
+⏱ Last news: 2m ago · last alert: 1m ago
+------------------------------------------------------------------------
+[👥 Users]  [💳 Subscriptions]
+[📡 Live System]  [🤖 AI Models]
+[📰 Events]  [🔔 Alerts]
+[📜 Logs]  [📊 Analytics]
+[⚙️ System]
+[🏠 User Dashboard]
+
+========================================================================
+10) ADMIN > USERS
+========================================================================
+👥 Users
+━━━━━━━━━━━━━━
+Total: 1248
+Active: 932
+Expired: 221
+Banned: 12
+━━━━━━━━━━━━━━
+FREE: 712
+PRO: 401
+ELITE: 135
+------------------------------------------------------------------------
+[👥 All Users]  [🟢 Active]
+[💳 Paid]  [⏳ Expiring]
+[🚫 Banned]  [🔎 Search]
+[◀ Admin Home]
+
+========================================================================
+11) ADMIN > USER LIST
+========================================================================
+👥 Active
+932 user(s) · page 1/117
+━━━━━━━━━━━━━━
+💎 Jack · @jack
+    🆔 555 · PRO · ACTIVE · exp 2026-09-30 11:42 UTC
+    👀 seen 2h ago · 🔔 182
+👑 Sara · @sara_k
+    🆔 777 · ELITE · ACTIVE · exp 2026-09-13 11:42 UTC
+    👀 seen 7h ago · 🔔 940
+------------------------------------------------------------------------
+[💎 Jack]
+[👑 Sara]
+[· 1/117 ·]  [▶]
+[◀ Users]
+[◀ Admin Home]
+
+========================================================================
+12) ADMIN > USER PROFILE
+========================================================================
+👤 User Profile
+━━━━━━━━━━━━━━
+Name: Jack
+Username: @jack
+Telegram ID: 555
+Plan: PRO
+Status: ACTIVE
+Subscription: ACTIVE
+Joined: 2026-07-31 11:42 UTC
+Expires: 2026-09-30 11:42 UTC
+Last seen: 2h ago
+Alerts received: 182
+Alerts today: 6
+Watchlist: 4
+Assets: BTC
+Types: All
+Min priority: plan default
+------------------------------------------------------------------------
+[💳 Change Plan]  [⏰ Extend]
+[🚫 Ban]  [🔔 Alerts]
+[📜 Activity]  [◀ Back]
+[◀ Admin Home]
+
+========================================================================
+13) ADMIN > PAYING CUSTOMERS
+========================================================================
+💰 Paying Customers
+━━━━━━━━━━━━━━
+Paid users: 536
+MRR: 17420.00
+Active subscriptions: 536
+Expiring ≤7d: 38
+Expired: 221
+━━━━━━━━━━━━━━
+page 1/67
+💎 Jack · PRO · 29
+    2026-08-31 11:42 UTC → 2026-09-30 11:42 UTC · ACTIVE
+------------------------------------------------------------------------
+[· 1/67 ·]  [▶]
+[◀ Admin Home]
+
+========================================================================
+14) ADMIN > AI MODELS
+========================================================================
+🤖 AI MODEL STATUS
+━━━━━━━━━━━━━━
+FINAL
+🟢 moonshotai/kimi-k3
+    Provider: nvidia · Status: Active
+    Requests: 42 · Success: 41 · Errors: 1
+    Avg latency: 1.3s
+━━━━━━━━━━━━━━
+STAGE
+🟢 openai/gpt-oss-120b
+    Provider: groq · Status: Active
+    Requests: 180 · Success: 178 · Errors: 2
+    Avg latency: 0.8s
+━━━━━━━━━━━━━━
+TRIAGE
+🟡 gemini-3.5-flash-lite
+    Provider: gemini · Status: Idle
+    no request in the last 24h
+━━━━━━━━━━━━━━
+EMBEDDING
+🟢 gemini-embedding-2
+    Provider: gemini · Status: Active
+    dim 1536
+━━━━━━━━━━━━━━
+ℹ️ Window: last 24h of recorded model votes. No key material is shown.
+------------------------------------------------------------------------
+[🔄 Refresh]  [📊 Performance]
+[❌ Errors]  [🔑 Key Status]
+[◀ Admin Home]
+
+========================================================================
+15) ADMIN > KEY STATUS
+========================================================================
+🔑 Key Status
+━━━━━━━━━━━━━━
+groq
+    Key #1 🟢 Available
+    Key #2 🟡 Cooldown · 45s
+nvidia
+    Key #1 🟢 Available
+━━━━━━━━━━━━━━
+🔒 Keys, fragments and provider bodies are never displayed.
+------------------------------------------------------------------------
+[🔄 Refresh]  [📊 Performance]
+[❌ Errors]  [🔑 Key Status]
+[◀ Admin Home]
+
+========================================================================
+16) ADMIN > LIVE SYSTEM
+========================================================================
+📡 LIVE SYSTEM
+━━━━━━━━━━━━━━
+🟢 Bot: ONLINE
+🟢 Ingestion: OK · 2m ago
+🟢 Pipeline: OK · backlog 3
+🟢 Telegram: OK · polling
+🟢 Database: OK
+🟢 Gemini: OK · 2/2 keys
+🟡 Groq: DEGRADED · 1/2 keys
+🟢 Nvidia: OK · 1/1 keys
+━━━━━━━━━━━━━━
+🧠 Current model: nvidia:moonshotai/kimi-k3
+📰 Last news: 2m ago
+📊 Last event: 6m ago
+🔔 Last alert: 1m ago
+━━━━━━━━━━━━━━
+Queue
+Pending: 4
+Retry: 1
+Done: 1802
+Filtered: 311
+Alert outbox: sent=420, pending=2
+🧮 AI HTTP attempts this cycle: 31/40
+------------------------------------------------------------------------
+[🔄 Refresh]  [🤖 Models]
+[🔔 Alerts]  [📜 Logs]
+[◀ Admin Home]
+
+========================================================================
+17) ADMIN > EVENTS
+========================================================================
+📰 EVENTS
+1240 event(s) · page 1/155
+━━━━━━━━━━━━━━
+#88 🔐 SECURITY_INCIDENT
+    Importance: 9.0 · Articles: 3 · Alerts: 1 · 2h ago
+    $320M Liquid Network Hack
+#87 ⚖️ REGULATION
+    Importance: 6.0 · Articles: 2 · Alerts: 1 · 5h ago
+    SEC delays spot ETH ETF decision
+------------------------------------------------------------------------
+[#88]  [#87]
+[· 1/155 ·]  [▶]
+[◀ Admin Home]
+
+========================================================================
+18) ADMIN > ALERT MONITOR
+========================================================================
+🔔 ALERT MONITOR
+━━━━━━━━━━━━━━
+Today
+Sent: 18
+Failed: 1
+Pending: 2
+🚨 Critical: 3 · 🔥 High: 8 · 🟡 Normal: 7
+━━━━━━━━━━━━━━
+User deliveries: sent=512, pending=7
+━━━━━━━━━━━━━━
+Latest
+🚨 Event #87 · 2h ago
+🔥 Event #88 · 2h ago
+------------------------------------------------------------------------
+[🔄 Refresh]  [📜 Telegram Logs]
+[◀ Admin Home]
+
+========================================================================
+19) ADMIN > LOGS
+========================================================================
+📜 SYSTEM LOGS
+Filter: ALL · 4210 row(s) · page 1/351
+━━━━━━━━━━━━━━
+🟢 11:42:00 Kimi K3 request success
+🟡 11:42:00 Groq retry
+🔴 11:42:00 provider HTTP 400
+🟢 11:42:00 Alert fan-out queued for 112 user(s)
+🟢 11:42:00 Event #88 created
+━━━━━━━━━━━━━━
+🔒 Secrets are redacted before a log row is stored.
+------------------------------------------------------------------------
+[🔴 Errors]  [🟡 Warnings]  [🟢 Success]
+[🤖 AI]  [🔔 Telegram]  [📡 Sources]
+[· 1/351 ·]  [▶]
+[♻️ All]
+[◀ Admin Home]
+
+========================================================================
+20) ADMIN > ANALYTICS
+========================================================================
+📊 Analytics
+━━━━━━━━━━━━━━
+Users
+    Total: 1248
+    Active: 932
+    Paid: 536
+Alerts
+    Last 24H: 18
+    Critical: 3
+    High: 8
+Events
+    Last 24H: 34
+    Today: 34
+Revenue
+    Mrr: 17420
+    Paid Users: 536
+    Expiring 7D: 38
+    Basis: recorded payments
+------------------------------------------------------------------------
+[◀ Admin Home]
+
+========================================================================
+21) LOCKED FEATURE (FREE user taps Search)
+========================================================================
+🔒 Locked feature
+━━━━━━━━━━━━━━
+🔎 Event search is not part of FREE.
+Upgrade to PRO or ELITE to unlock it.
+------------------------------------------------------------------------
+[🏠 Dashboard]

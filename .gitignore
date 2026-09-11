@@ -1,57 +1,8 @@
-# Python
 __pycache__/
 *.pyc
-*.pyo
+.env.save
 
-# Virtual environment
-venv/
-.venv/
-crypto_env/
-
-# Environment / Secrets
+# Local secrets
 .env
-.env.*
-!.env.example
-*.key
-*.pem
-
-# Logs
-*.log
-
-# Databases
-*.db
-
-# IDE
-.vscode/
-.idea/
-
-# Backups
-*_backup_*/
-
-# Environment
-.env
-.env.*
-!.env.example
-
-# Python cache
-__pycache__/
-*.pyc
-
-# Runtime
-*.lock
-
-# Local database
-data/*.db
-
-# Tests / temporary test scripts
-sec_test.py
-test_*.py
-tests/
-
-# Local project snapshots / export helpers
-crypto_event_intel_code.txt
-project_snapshot.txt
-project_tree_and_code.txt
-export_project.py
-export_tree_code.py
-make_snapshot.py
+.env.save
+.env.backup.*

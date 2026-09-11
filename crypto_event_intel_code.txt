@@ -1,0 +1,6224 @@
+
+====================================================================================================
+FILE: README.md
+PATH: ./README.md
+====================================================================================================
+
+# Crypto Event Intelligence System
+
+Event-driven, multi-model crypto news analyzer with API-key failover, dedup/event memory,
+6-stage cheap→expensive pipeline, NVIDIA final layer, Telegram alerts and a measurable
+prediction → observation → outcome → model-performance feedback loop.
+
+## Setup
+    python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+    pip install -r requirements.txt
+    cp .env.example .env      # fill keys
+    python main.py
+
+## Key failover
+Every provider (GEMINI / GROQ / NVIDIA) has a KeyPool. Requests always start at KEY_1;
+on 429 the key cools down (30s → 60s → ... max 15m), on 401/403 it's disabled for 1h,
+on 5xx/network it cools down briefly, and the next key is tried transparently.
+Check health with /keys in the bot.
+
+## Telegram
+Start the bot, send /start to get your chat id, put it in TELEGRAM_ALERT_CHAT_ID
+(or a channel id where the bot is admin).
+
+## Funnel
+Sources → Stage0 (hash → embedding → facts → state diff) → Stage1 (5 models, relevance)
+→ Stage2 (market impact) → Stage3 (assets) → Stage4 (per-asset impact)
+→ Stage5 (deep cross-check, only important) → Final NVIDIA (only critical) → Telegram
+→ Observer records price at 15m/1h/3h/6h/24h → Outcome → ModelPerformance (/performance).
+
+
+
+====================================================================================================
+FILE: test_nvidia_openai.py
+PATH: ./test_nvidia_openai.py
+====================================================================================================
+
+import os
+
+from dotenv import load_dotenv
+from openai import OpenAI
+
+load_dotenv()
+
+api_key = os.getenv("NVIDIA_API_KEY_1") or os.getenv("NVIDIA_API_KEY")
+
+if not api_key:
+    raise SystemExit("NVIDIA API key not found in .env")
+
+client = OpenAI(
+    base_url="https://integrate.api.nvidia.com/v1",
+    api_key=api_key,
+    timeout=300.0,
+)
+
+completion = client.chat.completions.create(
+    model="deepseek-ai/deepseek-v4-pro-0813",
+    messages=[
+        {
+            "role": "user",
+            "content": "Reply with exactly: OK"
+        }
+    ],
+    temperature=0,
+    top_p=0.95,
+    max_tokens=100,
+    stream=False,
+)
+
+print("SUCCESS")
+print(completion.choices[0].message.content)
+
+
+
+====================================================================================================
+FILE: test_full_pipeline.py
+PATH: ./test_full_pipeline.py
+====================================================================================================
+
+import asyncio
+import logging
+from datetime import datetime
+
+from app.config import Settings
+from app.db.repository import Database
+from app.feedback.prices import PriceClient
+from app.pipeline.orchestrator import Pipeline
+from app.providers.router import LLMRouter
+from app.sources.base import RawNews
+
+
+class TestBot:
+    """
+    Bot فیک برای تست.
+    Alert واقعاً به Telegram ارسال نمی‌شود.
+    """
+
+    async def send_alert(self, text: str) -> None:
+        print("\n" + "=" * 80)
+        print("TELEGRAM ALERT (TEST ONLY)")
+        print("=" * 80)
+        print(text)
+        print("=" * 80 + "\n")
+
+
+async def main():
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s | %(levelname)-7s | %(name)s | %(message)s",
+    )
+
+    print("\n" + "=" * 80)
+    print("FULL PIPELINE TEST")
+    print("STAGE 0 -> 1 -> 2 -> 3 -> 4 -> 5 -> FINAL")
+    print("=" * 80 + "\n")
+
+    settings = Settings.load()
+
+    print("Providers:")
+    print("  GEMINI :", len(settings.gemini_keys), "keys")
+    print("  GROQ   :", len(settings.groq_keys), "keys")
+    print("  NVIDIA :", len(settings.nvidia_keys), "keys")
+
+    print("\nFinal fallback order:")
+    for i, model in enumerate(settings.final_models, start=1):
+        print(f"  {i}. {model.name}")
+
+    print("\n" + "-" * 80)
+    print("Creating database / router / price client...")
+    print("-" * 80)
+
+    db = Database(settings.db_url)
+    router = LLMRouter(settings)
+    prices = PriceClient()
+    bot = TestBot()
+
+    pipeline = Pipeline(
+        settings=settings,
+        db=db,
+        router=router,
+        bot=bot,
+        prices=prices,
+    )
+
+    # ------------------------------------------------------------------
+    # TEST NEWS
+    # ------------------------------------------------------------------
+    raw = RawNews(
+        source="TEST",
+        url="https://example.com/test-crypto-event",
+        title="SEC approves a spot Bitcoin ETF for BlackRock",
+        content=(
+            "The U.S. Securities and Exchange Commission has approved "
+            "a spot Bitcoin ETF proposed by BlackRock. The decision marks "
+            "a major regulatory development for Bitcoin and digital assets. "
+            "The approval allows the fund to begin trading following the "
+            "final operational procedures."
+        ),
+        published_at=datetime.utcnow(),
+    )
+
+    print("\n" + "=" * 80)
+    print("TEST NEWS")
+    print("=" * 80)
+    print("Title :", raw.title)
+    print("Source:", raw.source)
+    print("=" * 80 + "\n")
+
+    # ------------------------------------------------------------------
+    # RUN COMPLETE PIPELINE
+    # ------------------------------------------------------------------
+    try:
+        print("[RUN] Starting full pipeline...\n")
+
+        await pipeline.process(raw)
+
+        print("\n" + "=" * 80)
+        print("PIPELINE FINISHED")
+        print("=" * 80)
+
+    except Exception as e:
+        print("\n" + "=" * 80)
+        print("PIPELINE FAILED")
+        print("=" * 80)
+        print(f"{type(e).__name__}: {e}")
+        raise
+
+    finally:
+        await router.close()
+        await prices.close()
+
+    # ------------------------------------------------------------------
+    # DATABASE RESULT
+    # ------------------------------------------------------------------
+    print("\n" + "=" * 80)
+    print("DATABASE RESULT")
+    print("=" * 80)
+
+    stats = db.stats()
+
+    print(f"News        : {stats['news']}")
+    print(f"Events      : {stats['events']}")
+    print(f"Duplicates  : {stats['duplicates']}")
+    print(f"Updates     : {stats['updates']}")
+    print(f"Analyses    : {stats['analyses']}")
+    print(f"Critical    : {stats['critical']}")
+    print(f"Alerts      : {stats['alerts']}")
+    print(f"Predictions : {stats['predictions']}")
+    print(f"Outcomes    : {stats['outcomes']}")
+
+    print("=" * 80)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+
+
+
+====================================================================================================
+FILE: test_kimi.py
+PATH: ./test_kimi.py
+====================================================================================================
+
+import requests
+
+invoke_url = "https://integrate.api.nvidia.com/v1/chat/completions"
+stream = True
+
+api_key = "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"
+
+headers = {
+    "Authorization": f"Bearer {api_key}",
+    "Accept": "text/event-stream" if stream else "application/json",
+}
+
+payload = {
+  "messages": [
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "What is in this image? Also, confirm you are online."
+        },
+        {
+          "type": "image_url",
+          "image_url": {
+            "url": "https://assets.ngc.nvidia.com/products/api-catalog/phi-3-5-vision/example1b.jpg"
+          }
+        }
+      ]
+    }
+  ],
+  "model": "moonshotai/kimi-k3",
+  "max_tokens": 16384,
+  "seed": 0,
+  "stream": stream,
+  "temperature": 1,
+  "reasoning_effort": "max"
+}
+
+print("⏳ Sending Streaming Request to NVIDIA (Moonshot Kimi-k3)...")
+
+try:
+    response = requests.post(invoke_url, headers=headers, json=payload, stream=stream, timeout=120)
+    
+    if response.status_code != 200:
+        print(f"\n❌ HTTP ERROR {response.status_code}:")
+        print(response.text)
+    else:
+        print("\n✅ Connection Established! Receiving data stream:\n")
+        print("-" * 50)
+        for line in response.iter_lines():
+            if line:
+                print(line.decode("utf-8"))
+        print("\n" + "-" * 50)
+        
+except Exception as e:
+    print(f"\n❌ Python Exception: {e}")
+
+
+
+====================================================================================================
+FILE: test_qwen_stage4.py
+PATH: ./test_qwen_stage4.py
+====================================================================================================
+
+import asyncio
+import json
+from datetime import datetime
+
+from app.config import Settings
+from app.providers.router import LLMRouter, ModelSpec
+from app.pipeline.prompts import STAGE4_SYSTEM, article_block
+from app.utils.text import truncate
+
+
+async def main():
+    settings = Settings.load()
+
+    router = LLMRouter(settings)
+
+    try:
+        # ---------------------------------------------------------
+        # دقیقاً مشابه Pipeline فعلی
+        # ---------------------------------------------------------
+
+        title = "SEC approves a spot Bitcoin ETF for BlackRock"
+
+        content = (
+            "The U.S. Securities and Exchange Commission has approved "
+            "a spot Bitcoin ETF proposed by BlackRock. The decision marks "
+            "a major regulatory development for Bitcoin and digital assets. "
+            "The approval allows the fund to begin trading following the "
+            "final operational procedures. Market participants expect the "
+            "decision to affect Bitcoin liquidity, institutional demand, "
+            "and broader cryptocurrency market sentiment."
+        )
+
+        source = "TEST"
+        published = datetime.utcnow().isoformat()
+
+        # همین چیزی که orchestrator به Stage 1..4 می‌دهد
+        article = article_block(
+            title,
+            truncate(content, 3000),
+            source,
+            published,
+        )
+
+        # شبیه facts_block واقعی Stage 0
+        facts = {
+            "event_type": "ETF_APPROVAL",
+            "entity": "SEC",
+            "assets": ["BTC"],
+            "action": "approve_etf",
+            "target": "BlackRock spot Bitcoin ETF",
+            "status": "CONFIRMED",
+            "state": {
+                "decision": "approved",
+                "date": published,
+                "amount_usd": None,
+                "price": None,
+                "percentage": None,
+                "count": None,
+                "location": "United States",
+                "time_reference": "today",
+            },
+            "key_claims": [
+                "SEC approved a spot Bitcoin ETF proposed by BlackRock.",
+                "The approval may increase institutional access to Bitcoin.",
+                "The ETF can begin trading after final operational procedures.",
+            ],
+            "summary": (
+                "SEC approved BlackRock's spot Bitcoin ETF."
+            ),
+        }
+
+        facts_block = json.dumps(
+            facts,
+            ensure_ascii=False,
+            default=str,
+        )[:2000]
+
+        # خروجی Stage 3 واقعی‌نما
+        assets = [
+            {
+                "asset": "BTC",
+                "relation": "DIRECT",
+                "confidence": 0.98,
+                "evidence": "The event directly concerns a Bitcoin ETF.",
+            },
+            {
+                "asset": "ETH",
+                "relation": "INDIRECT",
+                "confidence": 0.65,
+                "evidence": "Positive regulatory sentiment may spill over.",
+            },
+            {
+                "asset": "SOL",
+                "relation": "INDIRECT",
+                "confidence": 0.55,
+                "evidence": "Broader crypto sentiment may spill over.",
+            },
+        ]
+
+        asset_lines = "\n".join(
+            f"- {a['asset']} ({a['relation']}, "
+            f"conf {a['confidence']:.2f}): {a['evidence']}"
+            for a in assets
+        )
+
+        # همان market context فعلی پروژه
+        market_ctx = (
+            "BTC: price=110000 24h_change=+1.20% "
+            "24h_volume_usd=4.2e10\n"
+            "ETH: price=4200 24h_change=+0.80% "
+            "24h_volume_usd=2.1e10\n"
+            "SOL: price=210 24h_change=+1.50% "
+            "24h_volume_usd=4.5e09"
+        )
+
+        # دقیقاً مشابه Stage4.run()
+        user = (
+            f"{article}\n\n"
+            f"EXTRACTED EVENT STATE:\n{facts_block}\n\n"
+            f"AFFECTED ASSETS:\n{asset_lines}\n\n"
+            f"CURRENT MARKET CONTEXT:\n{market_ctx}\n\n"
+            f"Analyze each listed asset."
+        )
+
+        model = ModelSpec(
+            provider="groq",
+            model_id="qwen/qwen3.6-27b",
+        )
+
+        print("\n" + "=" * 80)
+        print("QWEN DIRECT STAGE-4 TEST")
+        print("=" * 80)
+
+        print("\nModel:")
+        print(model.name)
+
+        print("\nSystem prompt chars:")
+        print(len(STAGE4_SYSTEM))
+
+        print("\nUser prompt chars:")
+        print(len(user))
+
+        print("\nTotal prompt chars:")
+        print(len(STAGE4_SYSTEM) + len(user))
+
+        # تقریب تقریبی، فقط برای فهم اندازه
+        approx_tokens = (
+            len(STAGE4_SYSTEM) + len(user)
+        ) / 4
+
+        print("\nApprox tokens (~chars/4):")
+        print(f"{approx_tokens:.0f}")
+
+        print("\n" + "-" * 80)
+        print("Sending request...")
+        print("-" * 80)
+
+        result = await router.ask_json(
+            model,
+            STAGE4_SYSTEM,
+            user,
+            temperature=0.1,
+            max_tokens=1400,
+        )
+
+        print("\n" + "=" * 80)
+        print("RESULT")
+        print("=" * 80)
+
+        print("OK:", result.ok)
+        print("Latency:", result.latency_ms, "ms")
+
+        if result.ok:
+            print("\nResponse:")
+            print(json.dumps(
+                result.data,
+                ensure_ascii=False,
+                indent=2,
+            ))
+        else:
+            print("\nERROR:")
+            print(result.error)
+
+        print("\n" + "=" * 80)
+
+    finally:
+        await router.close()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+
+
+
+====================================================================================================
+FILE: test_critical_e2e.py
+PATH: ./test_critical_e2e.py
+====================================================================================================
+
+import asyncio
+import json
+import time
+
+from app.config import Settings
+from app.db.repository import Database
+from app.feedback.prices import PriceClient
+from app.pipeline.orchestrator import Pipeline
+from app.providers.router import LLMRouter
+from app.sources.base import RawNews
+
+
+class DummyBot:
+    async def send_alert(self, text: str):
+        print("\n" + "=" * 100)
+        print("TELEGRAM ALERT")
+        print("=" * 100)
+        print(text)
+        print("=" * 100)
+
+
+async def main():
+    settings = Settings.load()
+
+    db = Database(settings.db_url)
+    router = LLMRouter(settings)
+    prices = PriceClient()
+    bot = DummyBot()
+
+    pipeline = Pipeline(
+        settings=settings,
+        db=db,
+        router=router,
+        bot=bot,
+        prices=prices,
+    )
+
+    unique_id = int(time.time())
+
+    # عمداً یک رویداد High/Critical برای عبور از Stage 5 و Final
+    raw = RawNews(
+        source="CRITICAL_E2E_TEST",
+        url=f"https://example.com/critical-e2e-{unique_id}",
+        title=(
+            "Major Bitcoin exchange suffers confirmed security breach with "
+            "large BTC losses"
+        ),
+        content=(
+            "A major cryptocurrency exchange has confirmed a serious security "
+            "breach involving a large amount of Bitcoin. The incident may "
+            "materially affect market liquidity, exchange solvency risk, "
+            "investor confidence, and short-term Bitcoin market sentiment. "
+            "The exchange says it is investigating the incident and has "
+            "temporarily restricted some withdrawals while assessing losses. "
+            "This is a major crypto security incident with direct implications "
+            "for BTC and potentially broader digital asset markets."
+        ),
+        published_at=None,
+    )
+
+    print("\n" + "=" * 100)
+    print("CRITICAL E2E TEST")
+    print("=" * 100)
+
+    print("URL:", raw.url)
+    print("TITLE:", raw.title)
+
+    try:
+        await pipeline.process(raw)
+
+        print("\n" + "=" * 100)
+        print("PIPELINE FINISHED")
+        print("=" * 100)
+
+        print("\nDATABASE STATS")
+        print(
+            json.dumps(
+                db.stats(),
+                indent=2,
+                ensure_ascii=False,
+            )
+        )
+
+        print("\nPROVIDER STATUS")
+        print(
+            json.dumps(
+                router.status(),
+                indent=2,
+                ensure_ascii=False,
+            )
+        )
+
+    except Exception as e:
+        print("\n" + "=" * 100)
+        print("PIPELINE FAILED")
+        print("=" * 100)
+        print(type(e).__name__, str(e))
+        raise
+
+    finally:
+        await router.close()
+        await prices.close()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+
+
+
+====================================================================================================
+FILE: test_e2e.py
+PATH: ./test_e2e.py
+====================================================================================================
+
+import asyncio
+import json
+
+from app.config import Settings
+from app.db.repository import Database
+from app.feedback.prices import PriceClient
+from app.pipeline.orchestrator import Pipeline
+from app.providers.router import LLMRouter
+from app.sources.base import RawNews
+
+
+class DummyBot:
+    async def send_alert(self, text: str):
+        print("\n" + "=" * 100)
+        print("TELEGRAM ALERT")
+        print("=" * 100)
+        print(text)
+        print("=" * 100)
+
+
+async def main():
+    settings = Settings.load()
+
+    db = Database(settings.db_url)
+    router = LLMRouter(settings)
+    prices = PriceClient()
+    bot = DummyBot()
+
+    pipeline = Pipeline(
+        settings=settings,
+        db=db,
+        router=router,
+        bot=bot,
+        prices=prices,
+    )
+
+    raw = RawNews(
+        source="E2E_GLOBAL_TEST",
+        url="https://example.com/e2e-global-test-2026-09-05-01",
+        title=(
+            "Major Bitcoin spot ETF records exceptional institutional inflows "
+            "as crypto market liquidity strengthens"
+        ),
+        content=(
+            "A major Bitcoin spot exchange-traded fund recorded unusually strong "
+            "institutional net inflows during the latest reporting period. "
+            "The development increases institutional exposure to Bitcoin and may "
+            "materially affect spot demand, liquidity, and short-term market "
+            "sentiment. Crypto traders are monitoring whether continued ETF flows "
+            "could influence BTC price action over the next several hours. "
+            "The event is directly related to Bitcoin, institutional crypto flows, "
+            "and the digital asset market."
+        ),
+        published_at=None,
+    )
+
+    print("\n" + "=" * 100)
+    print("CRYPTO EVENT INTELLIGENCE — FULL SYSTEM TEST")
+    print("=" * 100)
+
+    print("\nINPUT")
+    print("Source :", raw.source)
+    print("Title  :", raw.title)
+    print("URL    :", raw.url)
+
+    try:
+        await pipeline.process(raw)
+
+        print("\n" + "=" * 100)
+        print("PIPELINE FINISHED")
+        print("=" * 100)
+
+        stats = db.stats()
+
+        print("\nDATABASE STATS")
+        print(json.dumps(stats, indent=2, ensure_ascii=False))
+
+        print("\nMODEL CONFIGURATION")
+        print("STAGE0 :", settings.stage0_fact_model.name)
+        print("STAGE  :", [m.name for m in settings.stage_models])
+        print("STAGE5 :", [m.name for m in settings.stage5_models])
+        print("FINAL  :", [m.name for m in settings.final_models])
+
+        print("\nPROVIDER STATUS")
+        print(json.dumps(router.status(), indent=2, ensure_ascii=False))
+
+        print("\nRESULT CHECKS")
+        print("News       :", stats["news"])
+        print("Events     :", stats["events"])
+        print("Analyses   :", stats["analyses"])
+        print("Alerts     :", stats["alerts"])
+        print("Predictions:", stats["predictions"])
+        print("Outcomes   :", stats["outcomes"])
+
+    except Exception as e:
+        print("\n" + "=" * 100)
+        print("PIPELINE FAILED")
+        print("=" * 100)
+        print(type(e).__name__, str(e))
+        raise
+
+    finally:
+        await router.close()
+        await prices.close()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+
+
+
+====================================================================================================
+FILE: main.py
+PATH: ./main.py
+====================================================================================================
+
+import asyncio
+import logging
+
+from app.config import Settings
+from app.db.repository import Database
+from app.feedback.observer import Observer
+from app.feedback.prices import PriceClient
+from app.logger import setup_logging
+from app.pipeline.orchestrator import Pipeline
+from app.providers.router import LLMRouter
+from app.sources.ingestor import Ingestor
+from app.telegram.bot import TelegramBot
+
+log = logging.getLogger("main")
+
+
+async def main() -> None:
+    settings = Settings.load()
+    setup_logging(settings.log_level)
+    settings.validate()
+
+    db = Database(settings.db_url)
+    router = LLMRouter(settings)
+    prices = PriceClient()
+    bot = TelegramBot(settings, db, router)
+    pipeline = Pipeline(settings, db, router, bot, prices)
+    ingestor = Ingestor(settings, db, pipeline)
+    observer = Observer(settings, db, prices)
+
+    await bot.start()
+    log.info("System up. Stage models=%d, stage5=%d, final=%d, feeds=%d",
+             len(settings.stage_models), len(settings.stage5_models), len(settings.final_models),
+             len(settings.rss_feeds))
+    tasks = [asyncio.create_task(ingestor.run(), name="ingestor"),
+             asyncio.create_task(observer.run(), name="observer")]
+    try:
+        await asyncio.gather(*tasks)
+    except asyncio.CancelledError:
+        pass
+    finally:
+        for t in tasks:
+            t.cancel()
+        await bot.stop()
+        await router.close()
+        await prices.close()
+
+
+if __name__ == "__main__":
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        print("bye")
+
+
+
+====================================================================================================
+FILE: test_new_event.py
+PATH: ./test_new_event.py
+====================================================================================================
+
+import asyncio
+import logging
+from datetime import datetime, timezone
+
+from app.config import Settings
+from app.db.repository import Database
+from app.feedback.prices import PriceClient
+from app.pipeline.orchestrator import Pipeline
+from app.providers.router import LLMRouter
+from app.sources.base import RawNews
+
+
+class TestBot:
+    async def send_alert(self, text: str) -> None:
+        print("\n" + "=" * 90)
+        print("TELEGRAM ALERT (TEST ONLY)")
+        print("=" * 90)
+        print(text)
+        print("=" * 90 + "\n")
+
+
+async def main():
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s | %(levelname)-7s | %(name)s | %(message)s",
+    )
+
+    print("\n" + "=" * 90)
+    print("NEW EVENT FULL PIPELINE TEST")
+    print("Stage 0 -> Stage 1 -> Stage 2 -> Heavy Analysis")
+    print("=" * 90)
+
+    settings = Settings.load()
+
+    print("\nProviders:")
+    print(f"  Gemini : {len(settings.gemini_keys)} keys")
+    print(f"  Groq   : {len(settings.groq_keys)} keys")
+    print(f"  NVIDIA : {len(settings.nvidia_keys)} keys")
+
+    print("\nStage models:")
+    for i, model in enumerate(settings.stage_models, 1):
+        print(f"  {i}. {model.name}")
+
+    print("\nHeavy fallback chain:")
+    for i, model in enumerate(settings.final_models, 1):
+        print(f"  {i}. {model.name}")
+
+    print(
+        f"\nHeavy threshold: "
+        f"{settings.heavy_min_importance}"
+    )
+
+    db = Database(settings.db_url)
+    router = LLMRouter(settings)
+    prices = PriceClient()
+    bot = TestBot()
+
+    pipeline = Pipeline(
+        settings=settings,
+        db=db,
+        router=router,
+        bot=bot,
+        prices=prices,
+    )
+
+    # ------------------------------------------------------------
+    # A completely different synthetic event
+    # ------------------------------------------------------------
+
+    raw = RawNews(
+        source="TEST_NEW_EVENT",
+        url="https://example.com/crypto-new-event-2026-09-06-001",
+        title=(
+            "Major Ethereum Layer-2 network announces "
+            "unexpected permanent 90% fee reduction"
+        ),
+        content=(
+            "A major Ethereum Layer-2 network announced today "
+            "that it will permanently reduce transaction fees by "
+            "90 percent after a protocol upgrade. The network "
+            "said the change is designed to increase activity, "
+            "attract developers and users, and materially improve "
+            "the economics of decentralized applications. "
+            "The announcement is presented as an immediate "
+            "protocol-level change and is not related to an "
+            "exchange listing, ETF, regulatory decision, or hack. "
+            "Market participants are evaluating whether the lower "
+            "fees could increase activity across the Ethereum "
+            "ecosystem and affect ETH-related market sentiment."
+        ),
+        published_at=datetime.now(timezone.utc),
+    )
+
+    print("\n" + "=" * 90)
+    print("TEST NEWS")
+    print("=" * 90)
+    print(f"Source : {raw.source}")
+    print(f"Title  : {raw.title}")
+    print(f"URL    : {raw.url}")
+    print("=" * 90)
+
+    try:
+        print("\n[RUN] Starting pipeline...\n")
+
+        await pipeline.process(raw)
+
+        print("\n" + "=" * 90)
+        print("PIPELINE FINISHED SUCCESSFULLY")
+        print("=" * 90)
+
+    except Exception as exc:
+        print("\n" + "=" * 90)
+        print("PIPELINE FAILED")
+        print("=" * 90)
+        print(
+            f"{type(exc).__name__}: {exc}"
+        )
+        raise
+
+    finally:
+        await router.close()
+        await prices.close()
+
+    print("\n" + "=" * 90)
+    print("DATABASE STATS")
+    print("=" * 90)
+
+    stats = db.stats()
+
+    for key, value in stats.items():
+        print(f"{key:12}: {value}")
+
+    print("=" * 90)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+
+
+
+====================================================================================================
+FILE: export_project.py
+PATH: ./export_project.py
+====================================================================================================
+
+import os
+
+PROJECT_DIR = "."
+
+OUTPUT = "crypto_event_intel_code.txt"
+
+
+# فایل‌هایی که نمی‌خواهیم استخراج شوند
+IGNORE_FILES = {
+    ".env",
+    ".env.local",
+    ".env.production",
+    "crypto_event_intel_code.txt",
+}
+
+# پوشه‌های ممنوع
+IGNORE_DIRS = {
+    ".git",
+    "__pycache__",
+    "venv",
+    ".venv",
+    "env",
+    "node_modules",
+    ".idea",
+    ".vscode",
+    "logs",
+    "data",
+    "datasets",
+    "models",
+    "checkpoints"
+}
+
+
+# فقط کدها
+EXTENSIONS = {
+    ".py",
+    ".js",
+    ".ts",
+    ".jsx",
+    ".tsx",
+    ".java",
+    ".cpp",
+    ".c",
+    ".h",
+    ".hpp",
+    ".go",
+    ".rs",
+    ".php",
+    ".rb",
+    ".sh",
+    ".sql",
+    ".html",
+    ".css",
+    ".yaml",
+    ".yml",
+    ".json",
+    ".md"
+}
+
+
+def is_code(filename):
+    return os.path.splitext(filename)[1].lower() in EXTENSIONS
+
+
+with open(OUTPUT, "w", encoding="utf-8") as out:
+
+    for root, dirs, files in os.walk(PROJECT_DIR):
+
+        # حذف پوشه‌های غیرضروری
+        dirs[:] = [
+            d for d in dirs 
+            if d not in IGNORE_DIRS
+        ]
+
+        for file in files:
+
+            if file in IGNORE_FILES:
+                continue
+
+            if not is_code(file):
+                continue
+
+
+            path = os.path.join(root, file)
+
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    content = f.read()
+
+
+                out.write("\n")
+                out.write("=" * 100)
+                out.write("\n")
+                out.write(f"FILE: {file}\n")
+                out.write(f"PATH: {path}\n")
+                out.write("=" * 100)
+                out.write("\n\n")
+
+                out.write(content)
+
+                out.write("\n\n")
+
+
+                print("Extracted:", path)
+
+
+            except Exception as e:
+                print("Skipped:", path, e)
+
+
+print("\nFinished!")
+print("Output:", OUTPUT)
+
+
+
+====================================================================================================
+FILE: test_qwen_limits.py
+PATH: ./test_qwen_limits.py
+====================================================================================================
+
+import os
+import asyncio
+import httpx
+from dotenv import load_dotenv
+
+load_dotenv()
+
+URL = "https://api.groq.com/openai/v1/chat/completions"
+MODEL = "qwen/qwen3.6-27b"
+
+keys = []
+for i in range(1, 101):
+    k = os.getenv(f"GROQ_API_KEY_{i}")
+    if k:
+        keys.append((f"GROQ_API_KEY_{i}", k))
+
+single = os.getenv("GROQ_API_KEY")
+if single:
+    keys.append(("GROQ_API_KEY", single))
+
+# حذف کلیدهای تکراری
+seen = set()
+uniq = []
+for name, key in keys:
+    if key not in seen:
+        seen.add(key)
+        uniq.append((name, key))
+
+async def one(name, key, prompt="Reply with exactly JSON: {\"ok\":true}", max_tokens=800):
+    headers = {
+        "Authorization": f"Bearer {key}",
+        "Content-Type": "application/json",
+    }
+
+    body = {
+        "model": MODEL,
+        "messages": [
+            {
+                "role": "system",
+                "content": "Return valid JSON only."
+            },
+            {
+                "role": "user",
+                "content": prompt
+            }
+        ],
+        "temperature": 0.2,
+        "max_tokens": max_tokens,
+    }
+
+    async with httpx.AsyncClient(timeout=60) as client:
+        try:
+            r = await client.post(URL, headers=headers, json=body)
+
+            print("\n" + "=" * 70)
+            print(f"KEY: {name}")
+            print(f"STATUS: {r.status_code}")
+
+            important = [
+                "retry-after",
+                "x-ratelimit-limit-requests",
+                "x-ratelimit-remaining-requests",
+                "x-ratelimit-reset-requests",
+                "x-ratelimit-limit-tokens",
+                "x-ratelimit-remaining-tokens",
+                "x-ratelimit-reset-tokens",
+            ]
+
+            print("RATE HEADERS:")
+            for h in important:
+                if h in r.headers:
+                    print(f"  {h}: {r.headers[h]}")
+
+            print("RESPONSE:")
+            text = r.text[:4000]
+            print(text)
+
+        except Exception as e:
+            print(f"{name}: EXCEPTION: {type(e).__name__}: {e}")
+
+async def main():
+    if not uniq:
+        print("NO GROQ KEYS FOUND")
+        return
+
+    print(f"FOUND {len(uniq)} UNIQUE GROQ KEY(S)")
+
+    # تست تک‌درخواست، max_tokens=800
+    for name, key in uniq:
+        await one(name, key, max_tokens=800)
+
+if __name__ == "__main__":
+    asyncio.run(main())
+
+
+
+====================================================================================================
+FILE: config.py
+PATH: ./app/config.py
+====================================================================================================
+
+import os
+from dataclasses import dataclass
+from typing import List
+
+from dotenv import load_dotenv
+
+load_dotenv()
+
+
+def _env(name: str, default: str = "") -> str:
+    v = os.getenv(name)
+    return v.strip() if v is not None and v.strip() else default
+
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        return int(_env(name, str(default)))
+    except ValueError:
+        return default
+
+
+def _env_float(name: str, default: float) -> float:
+    try:
+        return float(_env(name, str(default)))
+    except ValueError:
+        return default
+
+
+def _env_list(name: str, default: str = "") -> List[str]:
+    return [
+        x.strip()
+        for x in _env(name, default).split(",")
+        if x.strip()
+    ]
+
+
+def load_keys(prefix: str) -> List[str]:
+    """
+    کلیدها را از PREFIX_API_KEY_1..N ، PREFIX_API_KEY
+    و PREFIX_API_KEYS می‌خواند.
+
+    ترتیب = اولویت.
+    """
+    keys: List[str] = []
+
+    for i in range(1, 101):
+        v = os.getenv(f"{prefix}_API_KEY_{i}")
+        if v and v.strip():
+            keys.append(v.strip())
+
+    single = os.getenv(f"{prefix}_API_KEY")
+    if single and single.strip():
+        keys.append(single.strip())
+
+    bulk = os.getenv(f"{prefix}_API_KEYS")
+    if bulk:
+        keys += [
+            k.strip()
+            for k in bulk.split(",")
+            if k.strip()
+        ]
+
+    seen, out = set(), []
+
+    for k in keys:
+        if k not in seen:
+            seen.add(k)
+            out.append(k)
+
+    return out
+
+
+@dataclass(frozen=True)
+class ModelSpec:
+    provider: str
+    model_id: str
+
+    @property
+    def name(self) -> str:
+        return f"{self.provider}:{self.model_id}"
+
+
+def parse_models(value: str) -> List[ModelSpec]:
+    specs: List[ModelSpec] = []
+
+    for item in value.split(","):
+        item = item.strip()
+
+        if not item:
+            continue
+
+        if ":" not in item:
+            raise ValueError(
+                f"Bad model spec '{item}', expected provider:model_id"
+            )
+
+        provider, model_id = item.split(":", 1)
+
+        specs.append(
+            ModelSpec(
+                provider.strip().lower(),
+                model_id.strip(),
+            )
+        )
+
+    return specs
+
+
+@dataclass
+class Settings:
+    telegram_bot_token: str
+    telegram_alert_chat_id: str
+
+    gemini_keys: List[str]
+    groq_keys: List[str]
+    nvidia_keys: List[str]
+
+    embed_model: str
+    embed_dim: int
+
+    stage0_fact_model: ModelSpec
+    stage_models: List[ModelSpec]
+    stage5_models: List[ModelSpec]
+    final_models: List[ModelSpec]
+
+    similarity_threshold: float
+    identity_sim_threshold: float
+    search_window_days: int
+    stage1_remove_votes: int
+    stage2_min_yes: int
+
+    # حداقل اهمیت برای ورود به Heavy Analysis
+    heavy_min_importance: float
+
+    alert_min_magnitude: str
+    critical_event_types: List[str]
+    observe_horizons: List[int]
+    neutral_band_pct: float
+
+    rss_feeds: List[str]
+    poll_interval: int
+    pipeline_concurrency: int
+
+    tg_api_id: str
+    tg_api_hash: str
+    tg_source_channels: List[str]
+
+    db_url: str
+    log_level: str
+
+    @classmethod
+    def load(cls) -> "Settings":
+        return cls(
+            telegram_bot_token=_env(
+                "TELEGRAM_BOT_TOKEN"
+            ),
+
+            telegram_alert_chat_id=_env(
+                "TELEGRAM_ALERT_CHAT_ID"
+            ),
+
+            gemini_keys=load_keys("GEMINI"),
+            groq_keys=load_keys("GROQ"),
+            nvidia_keys=load_keys("NVIDIA"),
+
+            embed_model=_env(
+                "GEMINI_EMBED_MODEL",
+                "gemini-embedding-001",
+            ),
+
+            embed_dim=_env_int(
+                "EMBED_DIMENSIONS",
+                1536,
+            ),
+
+            stage0_fact_model=parse_models(
+                _env(
+                    "STAGE0_FACT_MODEL",
+                    "gemini:gemini-3.5-flash-lite",
+                )
+            )[0],
+
+            # Stage 1
+            # همه مدل‌های Stage 1 همچنان موازی اجرا می‌شوند.
+            stage_models=parse_models(
+                _env(
+                    "STAGE_MODELS",
+                    "groq:openai/gpt-oss-120b,"
+                    "groq:qwen/qwen3.8-27b,"
+                    "gemini:gemma-4-31b-it,"
+                    "gemini:gemini-3.5-flash-lite,"
+                    "groq:qwen/qwen3.6-27b",
+                )
+            ),
+
+            # برای compatibility نگه داشته شده.
+            # Heavy دیگر از stage5_models استفاده نمی‌کند.
+            stage5_models=parse_models(
+                _env(
+                    "STAGE5_MODELS",
+                    "groq:openai/gpt-oss-120b,"
+                    "gemini:gemini-3.5-flash-lite",
+                )
+            ),
+
+            # زنجیره Heavy / Final
+            # ترتیب دقیق failover:
+            # Kimi -> DeepSeek -> Nemotron -> GPT -> Gemma
+            final_models=parse_models(
+                _env(
+                    "FINAL_MODELS",
+                    "nvidia:moonshotai/kimi-k3,"
+                    "nvidia:deepseek-ai/deepseek-v4-pro-0813,"
+                    "nvidia:nvidia/nemotron-3-ultra-550b-a55b,"
+                    "groq:openai/gpt-oss-120b,"
+                    "gemini:gemma-4-31b-it",
+                )
+            ),
+
+            similarity_threshold=_env_float(
+                "SIMILARITY_THRESHOLD",
+                0.85,
+            ),
+
+            identity_sim_threshold=_env_float(
+                "IDENTITY_SIM_THRESHOLD",
+                0.92,
+            ),
+
+            search_window_days=_env_int(
+                "SEARCH_WINDOW_DAYS",
+                7,
+            ),
+
+            stage1_remove_votes=_env_int(
+                "STAGE1_REMOVE_VOTES",
+                2,
+            ),
+
+            stage2_min_yes=_env_int(
+                "STAGE2_MIN_YES",
+                3,
+            ),
+
+            # اگر اهمیت >= این مقدار باشد Heavy اجرا می‌شود.
+            heavy_min_importance=_env_float(
+                "HEAVY_MIN_IMPORTANCE",
+                7.0,
+            ),
+
+            alert_min_magnitude=_env(
+                "ALERT_MIN_MAGNITUDE",
+                "MEDIUM",
+            ).upper(),
+
+            critical_event_types=[
+                x.upper()
+                for x in _env_list(
+                    "CRITICAL_EVENT_TYPES",
+                    "REGULATION,LEGAL_ACTION,EXCHANGE_HACK,"
+                    "ETF_APPROVAL,LIQUIDATION,STABLECOIN",
+                )
+            ],
+
+            observe_horizons=sorted(
+                int(x)
+                for x in _env_list(
+                    "OBSERVE_HORIZONS",
+                    "15,60,180,360,1440",
+                )
+            ),
+
+            neutral_band_pct=_env_float(
+                "NEUTRAL_BAND_PCT",
+                0.3,
+            ),
+
+            rss_feeds=_env_list(
+                "RSS_FEEDS",
+                "https://www.coindesk.com/arc/outboundfeeds/rss/,"
+                "https://cointelegraph.com/rss,"
+                "https://decrypt.co/feed,"
+                "https://www.theblock.co/rss.xml",
+            ),
+
+            poll_interval=_env_int(
+                "POLL_INTERVAL_SECONDS",
+                120,
+            ),
+
+            pipeline_concurrency=_env_int(
+                "PIPELINE_CONCURRENCY",
+                2,
+            ),
+
+            tg_api_id=_env("TG_API_ID"),
+            tg_api_hash=_env("TG_API_HASH"),
+            tg_source_channels=_env_list(
+                "TG_SOURCE_CHANNELS"
+            ),
+
+            db_url=_env(
+                "DB_URL",
+                "sqlite:///data/crypto_intel.db",
+            ),
+
+            log_level=_env(
+                "LOG_LEVEL",
+                "INFO",
+            ),
+        )
+
+    def validate(self) -> None:
+        problems = []
+
+        if not self.telegram_bot_token:
+            problems.append(
+                "TELEGRAM_BOT_TOKEN missing"
+            )
+
+        if not self.gemini_keys:
+            problems.append(
+                "No GEMINI keys (needed for embeddings)"
+            )
+
+        needed = {
+            model.provider
+            for model in (
+                self.stage_models
+                + self.stage5_models
+                + [self.stage0_fact_model]
+            )
+        }
+
+        if "groq" in needed and not self.groq_keys:
+            problems.append(
+                "STAGE_MODELS use groq but no GROQ keys"
+            )
+
+        final_providers = {
+            model.provider
+            for model in self.final_models
+        }
+
+        if (
+            "nvidia" in final_providers
+            and not self.nvidia_keys
+        ):
+            problems.append(
+                "WARNING: no NVIDIA keys -> "
+                "NVIDIA final models will failover"
+            )
+
+        if (
+            "groq" in final_providers
+            and not self.groq_keys
+        ):
+            problems.append(
+                "WARNING: no GROQ keys -> "
+                "GPT-OSS final fallback unavailable"
+            )
+
+        if (
+            "gemini" in final_providers
+            and not self.gemini_keys
+        ):
+            problems.append(
+                "WARNING: no GEMINI keys -> "
+                "Gemma final fallback unavailable"
+            )
+
+        for problem in problems:
+            print("[config]", problem)
+
+        if any(
+            not problem.startswith("WARNING")
+            for problem in problems
+        ):
+            raise SystemExit(
+                "Fix .env and restart."
+            )
+
+
+
+====================================================================================================
+FILE: logger.py
+PATH: ./app/logger.py
+====================================================================================================
+
+import logging
+import sys
+
+
+def setup_logging(level: str = "INFO") -> None:
+    logging.basicConfig(
+        level=getattr(logging, level.upper(), logging.INFO),
+        format="%(asctime)s | %(levelname)-7s | %(name)s | %(message)s",
+        stream=sys.stdout,
+    )
+    for noisy in ("httpx", "httpcore", "telegram", "apscheduler"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
+
+
+
+====================================================================================================
+FILE: __init__.py
+PATH: ./app/__init__.py
+====================================================================================================
+
+"""Crypto Event Intelligence System."""
+
+
+
+====================================================================================================
+FILE: base.py
+PATH: ./app/sources/base.py
+====================================================================================================
+
+from dataclasses import dataclass
+from datetime import datetime
+from typing import AsyncIterator, Optional
+
+
+@dataclass
+class RawNews:
+    source: str
+    url: str
+    title: str
+    content: str
+    published_at: Optional[datetime] = None
+
+
+class NewsSource:
+    name: str = "base"
+
+    async def fetch(self) -> AsyncIterator[RawNews]:  # pragma: no cover
+        raise NotImplementedError
+        yield  # noqa
+
+
+
+====================================================================================================
+FILE: rss.py
+PATH: ./app/sources/rss.py
+====================================================================================================
+
+import asyncio
+import logging
+import re
+from datetime import datetime
+from html import unescape
+from time import mktime
+from typing import AsyncIterator, List
+
+import feedparser
+
+from .base import NewsSource, RawNews
+
+log = logging.getLogger(__name__)
+_TAG = re.compile(r"<[^>]+>")
+
+
+def _strip_html(s: str) -> str:
+    return re.sub(r"\s+", " ", unescape(_TAG.sub(" ", s or ""))).strip()
+
+
+class RSSSource(NewsSource):
+    name = "rss"
+
+    def __init__(self, feeds: List[str]):
+        self.feeds = feeds
+
+    async def fetch(self) -> AsyncIterator[RawNews]:
+        for url in self.feeds:
+            try:
+                parsed = await asyncio.to_thread(feedparser.parse, url)
+            except Exception as e:  # noqa: BLE001
+                log.warning("RSS fetch failed %s: %s", url, e)
+                continue
+            source = (parsed.feed.get("title") or url)[:60]
+            for entry in parsed.entries[:40]:
+                title = _strip_html(entry.get("title", ""))
+                summary = entry.get("summary", "") or ""
+                if entry.get("content"):
+                    summary = entry["content"][0].get("value", summary)
+                content = _strip_html(summary)
+                published = None
+                for key in ("published_parsed", "updated_parsed"):
+                    if entry.get(key):
+                        published = datetime.utcfromtimestamp(mktime(entry[key]))
+                        break
+                if title:
+                    yield RawNews(source=source, url=entry.get("link", ""), title=title,
+                                  content=content[:6000], published_at=published)
+
+
+
+====================================================================================================
+FILE: telegram_source.py
+PATH: ./app/sources/telegram_source.py
+====================================================================================================
+
+"""
+منبع اختیاری: خواندن کانال‌های تلگرام با Telethon.
+فقط وقتی TG_API_ID / TG_API_HASH / TG_SOURCE_CHANNELS تنظیم شده باشد فعال می‌شود.
+نصب: pip install telethon
+"""
+import logging
+from datetime import datetime, timezone
+from typing import AsyncIterator, List
+
+from .base import NewsSource, RawNews
+
+log = logging.getLogger(__name__)
+
+
+class TelegramChannelSource(NewsSource):
+    name = "telegram"
+
+    def __init__(self, api_id: str, api_hash: str, channels: List[str]):
+        self.api_id, self.api_hash, self.channels = int(api_id), api_hash, channels
+        self._client = None
+        self._last_ids = {}
+
+    async def _ensure_client(self):
+        if self._client is None:
+            from telethon import TelegramClient  # lazy import
+            self._client = TelegramClient("data/tg_source_session", self.api_id, self.api_hash)
+            await self._client.start()
+        return self._client
+
+    async def fetch(self) -> AsyncIterator[RawNews]:
+        try:
+            client = await self._ensure_client()
+        except Exception as e:  # noqa: BLE001
+            log.warning("Telegram source unavailable: %s", e)
+            return
+        for ch in self.channels:
+            try:
+                min_id = self._last_ids.get(ch, 0)
+                async for msg in client.iter_messages(ch, limit=30, min_id=min_id):
+                    if not msg.text:
+                        continue
+                    self._last_ids[ch] = max(self._last_ids.get(ch, 0), msg.id)
+                    text = msg.text.strip()
+                    title = text.split("\n", 1)[0][:200]
+                    yield RawNews(source=f"tg:{ch}", url=f"https://t.me/{ch.lstrip('@')}/{msg.id}",
+                                  title=title, content=text[:6000],
+                                  published_at=msg.date.astimezone(timezone.utc).replace(tzinfo=None)
+                                  if msg.date else datetime.utcnow())
+            except Exception as e:  # noqa: BLE001
+                log.warning("Telegram channel %s failed: %s", ch, e)
+
+
+
+====================================================================================================
+FILE: ingestor.py
+PATH: ./app/sources/ingestor.py
+====================================================================================================
+
+import asyncio
+import logging
+from typing import List
+
+from ..config import Settings
+from ..db.repository import Database
+from ..utils.text import clean_url, exact_hash
+from .base import NewsSource, RawNews
+from .rss import RSSSource
+from .telegram_source import TelegramChannelSource
+
+log = logging.getLogger(__name__)
+
+
+class Ingestor:
+    def __init__(self, settings: Settings, db: Database, pipeline):
+        self.settings = settings
+        self.db = db
+        self.pipeline = pipeline
+        self.sources: List[NewsSource] = [RSSSource(settings.rss_feeds)]
+        if settings.tg_api_id and settings.tg_api_hash and settings.tg_source_channels:
+            self.sources.append(TelegramChannelSource(settings.tg_api_id, settings.tg_api_hash,
+                                                      settings.tg_source_channels))
+        self._sem = asyncio.Semaphore(settings.pipeline_concurrency)
+
+    async def _handle(self, raw: RawNews) -> None:
+        async with self._sem:
+            try:
+                await self.pipeline.process(raw)
+            except Exception as e:  # noqa: BLE001
+                log.exception("pipeline failed for '%s': %s", raw.title[:60], e)
+
+    async def poll_once(self) -> int:
+        new_items: List[RawNews] = []
+        for src in self.sources:
+            async for raw in src.fetch():
+                raw.url = clean_url(raw.url)
+                if self.db.news_exists(raw.url, exact_hash(raw.title, raw.content)):
+                    continue   # قبلاً دیده شده — صفر هزینه
+                new_items.append(raw)
+        if new_items:
+            log.info("Ingestor: %d new items", len(new_items))
+            await asyncio.gather(*(self._handle(r) for r in new_items))
+        return len(new_items)
+
+    async def run(self) -> None:
+        while True:
+            try:
+                await self.poll_once()
+            except Exception as e:  # noqa: BLE001
+                log.exception("Ingestor loop error: %s", e)
+            await asyncio.sleep(self.settings.poll_interval)
+
+
+
+====================================================================================================
+FILE: __init__.py
+PATH: ./app/sources/__init__.py
+====================================================================================================
+
+
+
+
+====================================================================================================
+FILE: observer.py
+PATH: ./app/feedback/observer.py
+====================================================================================================
+
+import asyncio
+import logging
+from datetime import datetime
+
+from ..config import Settings
+from ..db.repository import Database
+from .performance import PerformanceTracker
+from .prices import PriceClient
+
+log = logging.getLogger(__name__)
+
+
+class Observer:
+    """
+    Prediction → Observation (T+15m, 1h, 3h, 6h, 24h) → Outcome (در افق پیش‌بینی) → Model Performance
+    """
+
+    def __init__(self, settings: Settings, db: Database, prices: PriceClient, interval: int = 60):
+        self.s, self.db, self.prices, self.interval = settings, db, prices, interval
+        self.tracker = PerformanceTracker(settings, db)
+
+    async def tick(self) -> None:
+        now = datetime.utcnow()
+        for pred in self.db.open_predictions():
+            if not pred.entry_price:
+                self.db.set_prediction_status(pred.id, "NO_PRICE")
+                continue
+            elapsed = (now - pred.created_at).total_seconds() / 60.0
+            done = set(self.db.observed_horizons(pred.id))
+            due = [h for h in self.s.observe_horizons if h <= elapsed and h not in done]
+            if not due:
+                continue
+            price = await self.prices.price(pred.asset)
+            if price is None:
+                continue
+            change = (price - pred.entry_price) / pred.entry_price * 100.0
+            for h in due:
+                self.db.add_observation(prediction_id=pred.id, horizon_minutes=h, price=price,
+                                        change_pct=round(change, 4))
+                done.add(h)
+            # ارزیابی در افق پیش‌بینی
+            target_h = min(self.s.observe_horizons, key=lambda x: abs(x - pred.horizon_minutes))
+            if target_h in done and not self.db.has_outcome(pred.id):
+                self.tracker.evaluate(pred, change)
+                self.db.set_prediction_status(pred.id, "EVALUATED")
+            if max(self.s.observe_horizons) in done:
+                self.db.set_prediction_status(pred.id, "CLOSED")
+
+    async def run(self) -> None:
+        while True:
+            try:
+                await self.tick()
+            except Exception as e:  # noqa: BLE001
+                log.exception("Observer error: %s", e)
+            await asyncio.sleep(self.interval)
+
+
+
+====================================================================================================
+FILE: performance.py
+PATH: ./app/feedback/performance.py
+====================================================================================================
+
+import logging
+from typing import Dict
+
+from ..config import Settings
+from ..db.models import Prediction
+from ..db.repository import Database
+
+log = logging.getLogger(__name__)
+
+
+def actual_direction(change_pct: float, band: float) -> str:
+    if change_pct > band:
+        return "BULLISH"
+    if change_pct < -band:
+        return "BEARISH"
+    return "NEUTRAL"
+
+
+def direction_correct(predicted: str, actual: str) -> bool:
+    if predicted == "MIXED":
+        return False  # MIXED پیش‌بینی قابل‌ارزیابی نیست؛ اشتباه حساب می‌شود
+    return predicted == actual
+
+
+def score(pred: Prediction, change_pct: float, dir_ok: bool) -> tuple:
+    # خطای مقدار: فاصله تا بازه پیش‌بینی‌شده
+    lo, hi = sorted([pred.expected_min_pct, pred.expected_max_pct])
+    mag_err = 0.0 if lo <= change_pct <= hi else min(abs(change_pct - lo), abs(change_pct - hi))
+    scale = max(abs(hi), abs(lo), 0.5)
+    mag_score = max(0.0, 1.0 - mag_err / (scale * 2))
+    return round(0.7 * (1.0 if dir_ok else 0.0) + 0.3 * mag_score, 4), round(mag_err, 4)
+
+
+class PerformanceTracker:
+    def __init__(self, settings: Settings, db: Database):
+        self.s, self.db = settings, db
+
+    def evaluate(self, pred: Prediction, change_pct: float) -> Dict:
+        act = actual_direction(change_pct, self.s.neutral_band_pct)
+        ok = direction_correct(pred.direction, act)
+        sc, mag_err = score(pred, change_pct, ok)
+        self.db.add_outcome(prediction_id=pred.id, actual_direction=act, actual_change_pct=round(change_pct, 4),
+                            direction_correct=ok, magnitude_error_pct=mag_err, score=sc)
+        # عملکرد سیستم (لایه‌ای که پیش‌بینی نهایی را داد)
+        self.db.upsert_performance(f"SYSTEM:{pred.layer}", pred.layer, pred.event_type, pred.asset, ok, sc)
+        # عملکرد تک‌تک مدل‌ها در stage4 / stage5 / final برای همین asset
+        for stage in ("stage4", "stage5", "final"):
+            for v in self.db.votes_for(pred.news_id, stage):
+                for a in (v.output or {}).get("assets", []) or []:
+                    if isinstance(a, dict) and str(a.get("asset", "")).upper() == pred.asset:
+                        d = str(a.get("direction", "NEUTRAL")).upper()
+                        m_ok = direction_correct(d, act)
+                        self.db.upsert_performance(v.model_name, stage, pred.event_type, pred.asset, m_ok,
+                                                   1.0 if m_ok else 0.0)
+        log.info("Outcome pred#%d %s predicted=%s actual=%s (%+.2f%%) score=%.2f",
+                 pred.id, pred.asset, pred.direction, act, change_pct, sc)
+        return {"actual_direction": act, "direction_correct": ok, "score": sc}
+
+
+
+====================================================================================================
+FILE: __init__.py
+PATH: ./app/feedback/__init__.py
+====================================================================================================
+
+
+
+
+====================================================================================================
+FILE: prices.py
+PATH: ./app/feedback/prices.py
+====================================================================================================
+
+import logging
+import time
+from typing import Dict, Optional
+
+import httpx
+
+log = logging.getLogger(__name__)
+
+BINANCE = "https://api.binance.com/api/v3"
+_ALIASES = {"XBT": "BTC", "WETH": "ETH", "WBTC": "BTC"}
+_UNSUPPORTED = {"USDT", "USDC", "USD", "DAI", "FDUSD"}
+
+
+class PriceClient:
+    """قیمت لحظه‌ای از Binance (بدون نیاز به کلید). کش کوتاه برای کاهش request."""
+
+    def __init__(self, ttl: float = 20.0):
+        self.client = httpx.AsyncClient(timeout=15.0)
+        self._cache: Dict[str, tuple] = {}
+        self.ttl = ttl
+
+    async def close(self) -> None:
+        await self.client.aclose()
+
+    @staticmethod
+    def symbol(asset: str) -> Optional[str]:
+        a = _ALIASES.get(asset.upper(), asset.upper())
+        if a in _UNSUPPORTED or not a.isalnum():
+            return None
+        return f"{a}USDT"
+
+    async def price(self, asset: str) -> Optional[float]:
+        snap = await self.snapshot(asset)
+        return snap["price"] if snap else None
+
+    async def snapshot(self, asset: str) -> Optional[dict]:
+        sym = self.symbol(asset)
+        if not sym:
+            return None
+        now = time.time()
+        cached = self._cache.get(sym)
+        if cached and now - cached[0] < self.ttl:
+            return cached[1]
+        try:
+            r = await self.client.get(f"{BINANCE}/ticker/24hr", params={"symbol": sym})
+            if r.status_code != 200:
+                return None
+            d = r.json()
+            snap = {"price": float(d["lastPrice"]), "change_24h": float(d["priceChangePercent"]),
+                    "volume_usd": float(d["quoteVolume"])}
+            self._cache[sym] = (now, snap)
+            return snap
+        except Exception as e:  # noqa: BLE001
+            log.warning("price fetch failed %s: %s", sym, e)
+            return None
+
+
+
+====================================================================================================
+FILE: key_pool.py
+PATH: ./app/providers/key_pool.py
+====================================================================================================
+
+import logging
+import threading
+import time
+from dataclasses import dataclass, field
+from typing import List, Optional
+
+log = logging.getLogger(__name__)
+
+
+class KeyExhausted(Exception):
+    """همه کلیدهای یک provider در حالت cooldown/disabled هستند."""
+
+
+@dataclass
+class KeyStatus:
+    index: int
+    key: str
+    failures: int = 0
+    cooldown_until: float = 0.0
+    disabled_until: float = 0.0
+    total_ok: int = 0
+    total_fail: int = 0
+    last_error: str = ""
+
+    @property
+    def masked(self) -> str:
+        return f"{self.key[:4]}...{self.key[-4:]}" if len(self.key) > 10 else "***"
+
+    def is_available(self, now: Optional[float] = None) -> bool:
+        now = now or time.time()
+        return self.cooldown_until <= now and self.disabled_until <= now
+
+
+@dataclass
+class KeyPool:
+    provider: str
+    keys: List[str]
+    base_cooldown: float = 30.0
+    max_cooldown: float = 900.0
+    auth_disable: float = 3600.0
+    _states: List[KeyStatus] = field(default_factory=list, init=False)
+    _lock: threading.Lock = field(default_factory=threading.Lock, init=False)
+
+    def __post_init__(self) -> None:
+        self._states = [KeyStatus(i + 1, k) for i, k in enumerate(self.keys)]
+
+    def __len__(self) -> int:
+        return len(self._states)
+
+    def available(self) -> List[KeyStatus]:
+        """کلیدهای سالم به ترتیب اولویت. همیشه از KEY_1 شروع می‌شود."""
+        now = time.time()
+        with self._lock:
+            return [s for s in self._states if s.is_available(now)]
+
+    def seconds_until_next_available(self) -> float:
+        now = time.time()
+        with self._lock:
+            if any(s.is_available(now) for s in self._states):
+                return 0.0
+            waits = [max(s.cooldown_until, s.disabled_until) - now for s in self._states]
+            return max(0.0, min(waits)) if waits else float("inf")
+
+    def mark_success(self, ks: KeyStatus) -> None:
+        with self._lock:
+            ks.failures = 0
+            ks.cooldown_until = 0.0
+            ks.total_ok += 1
+
+    def mark_failure(self, ks: KeyStatus, status_code: Optional[int], error: str = "") -> None:
+        now = time.time()
+        with self._lock:
+            ks.failures += 1
+            ks.total_fail += 1
+            ks.last_error = f"{status_code}: {error[:120]}"
+            if status_code in (401, 403):
+                ks.disabled_until = now + self.auth_disable
+                reason = f"disabled {int(self.auth_disable)}s (auth)"
+            elif status_code == 429:
+                cd = min(self.base_cooldown * (2 ** (ks.failures - 1)), self.max_cooldown)
+                ks.cooldown_until = now + cd
+                reason = f"cooldown {int(cd)}s (rate limit)"
+            elif status_code is None or status_code >= 500:
+                cd = min(self.base_cooldown * ks.failures, self.max_cooldown)
+                ks.cooldown_until = now + cd
+                reason = f"cooldown {int(cd)}s (server/network)"
+            else:
+                reason = "no cooldown (request error)"
+        log.warning("[%s] key#%d %s failed -> %s | %s", self.provider, ks.index, ks.masked, reason, error[:150])
+
+    def snapshot(self) -> List[dict]:
+        now = time.time()
+        with self._lock:
+            return [{
+                "index": s.index, "key": s.masked, "available": s.is_available(now),
+                "failures": s.failures, "ok": s.total_ok, "fail": s.total_fail,
+                "cooldown_s": max(0, int(max(s.cooldown_until, s.disabled_until) - now)),
+                "last_error": s.last_error,
+            } for s in self._states]
+
+
+
+====================================================================================================
+FILE: base.py
+PATH: ./app/providers/base.py
+====================================================================================================
+
+import asyncio
+import logging
+import time
+from dataclasses import dataclass
+from typing import Optional
+
+import httpx
+
+from .key_pool import KeyExhausted, KeyPool, KeyStatus
+
+log = logging.getLogger(__name__)
+
+
+class ProviderError(Exception):
+    def __init__(self, message: str, status_code: Optional[int] = None, key_related: bool = True):
+        super().__init__(message)
+        self.status_code = status_code
+        self.key_related = key_related   # اگر False باشد، عوض‌کردن کلید کمکی نمی‌کند
+
+
+@dataclass
+class LLMResponse:
+    text: str
+    model: str
+    latency_ms: int
+    key_index: int
+
+
+class BaseProvider:
+    name: str = "base"
+
+    def __init__(self, pool: KeyPool, timeout: float = 90.0, max_concurrency: int = 6):
+        self.pool = pool
+        self.client = httpx.AsyncClient(timeout=timeout)
+        self.semaphore = asyncio.Semaphore(max_concurrency)
+
+    async def close(self) -> None:
+        await self.client.aclose()
+
+    # ---- به‌وسیله زیرکلاس پیاده می‌شود ----
+    async def _chat_once(self, key: str, model_id: str, system: str, user: str,
+                         temperature: float, max_tokens: int, json_mode: bool) -> str:
+        raise NotImplementedError
+
+    # ---- failover عمومی روی کلیدها ----
+    async def _with_failover(self, fn, *, what: str):
+        """
+        fn(key: str) -> result
+        روی کلیدهای سالم به ترتیب اولویت اجرا می‌کند؛ روی خطاهای مربوط به کلید (429/401/403/5xx/network)
+        کلید بعدی را امتحان می‌کند.
+        """
+        attempts = 0
+        while attempts < 2:
+            attempts += 1
+            keys = self.pool.available()
+            if not keys:
+                wait = self.pool.seconds_until_next_available()
+                if wait <= 20:
+                    log.info("[%s] all keys cooling down, waiting %.0fs", self.name, wait)
+                    await asyncio.sleep(wait + 0.5)
+                    continue
+                raise KeyExhausted(f"[{self.name}] all {len(self.pool)} keys unavailable ({what})")
+            last_err: Optional[Exception] = None
+            for ks in keys:
+                try:
+                    async with self.semaphore:
+                        result = await fn(ks.key)
+                    self.pool.mark_success(ks)
+                    return result, ks
+                except ProviderError as e:
+                    last_err = e
+                    if not e.key_related:
+                        raise
+                    self.pool.mark_failure(ks, e.status_code, str(e))
+                except (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError) as e:
+                    last_err = e
+                    self.pool.mark_failure(ks, None, f"network: {e}")
+            if last_err and attempts >= 2:
+                raise KeyExhausted(f"[{self.name}] every key failed ({what}): {last_err}")
+        raise KeyExhausted(f"[{self.name}] no key available ({what})")
+
+    async def chat(self, model_id: str, system: str, user: str, *, temperature: float = 0.1,
+                   max_tokens: int = 1200, json_mode: bool = True) -> LLMResponse:
+        t0 = time.time()
+
+        async def _call(key: str) -> str:
+            return await self._chat_once(key, model_id, system, user, temperature, max_tokens, json_mode)
+
+        text, ks = await self._with_failover(_call, what=model_id)
+        return LLMResponse(text=text, model=model_id, latency_ms=int((time.time() - t0) * 1000), key_index=ks.index)
+
+    @staticmethod
+    def _raise_for_status(resp: httpx.Response, provider: str) -> None:
+        if resp.status_code < 400:
+            return
+        body = resp.text[:300]
+        key_related = resp.status_code in (401, 403, 429) or resp.status_code >= 500
+        raise ProviderError(f"{provider} HTTP {resp.status_code}: {body}", resp.status_code, key_related)
+
+
+
+====================================================================================================
+FILE: openai_compat.py
+PATH: ./app/providers/openai_compat.py
+====================================================================================================
+
+from .base import BaseProvider, ProviderError
+
+
+class OpenAICompatProvider(BaseProvider):
+    """
+    Provider برای APIهای OpenAI-compatible مثل Groq و NVIDIA.
+
+    JSON mode به‌صورت پیش‌فرض قابل استفاده است، اما بعضی مدل‌های
+    reasoning ممکن است با validator سرویس مشکل داشته باشند؛
+    بنابراین بر اساس model تصمیم می‌گیریم.
+    """
+
+    def __init__(
+        self,
+        name: str,
+        base_url: str,
+        pool,
+        supports_json_mode: bool = True,
+        **kw,
+    ):
+        super().__init__(pool, **kw)
+        self.name = name
+        self.base_url = base_url.rstrip("/")
+        self.supports_json_mode = supports_json_mode
+
+    def _model_supports_json_mode(self, model_id: str) -> bool:
+        if not self.supports_json_mode:
+            return False
+
+        model = model_id.lower()
+
+        # Qwen 3.6 روی Groq را بدون native JSON mode اجرا می‌کنیم.
+        # مدل همچنان thinking/reasoning خودش را دارد.
+        if "qwen/qwen3.6-27b" in model:
+            return False
+
+        return True
+
+    async def _chat_once(
+        self,
+        key,
+        model_id,
+        system,
+        user,
+        temperature,
+        max_tokens,
+        json_mode,
+    ) -> str:
+
+        body = {
+            "model": model_id,
+            "messages": [
+                {
+                    "role": "system",
+                    "content": system,
+                },
+                {
+                    "role": "user",
+                    "content": user,
+                },
+            ],
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+        }
+
+        if json_mode and self._model_supports_json_mode(model_id):
+            body["response_format"] = {
+                "type": "json_object"
+            }
+
+        resp = await self.client.post(
+            f"{self.base_url}/chat/completions",
+            headers={
+                "Authorization": f"Bearer {key}",
+                "Content-Type": "application/json",
+            },
+            json=body,
+        )
+
+        self._raise_for_status(resp, self.name)
+
+        data = resp.json()
+
+        try:
+            msg = data["choices"][0]["message"]
+        except (KeyError, IndexError):
+            raise ProviderError(
+                f"{self.name} malformed response: {str(data)[:300]}",
+                None,
+                key_related=False,
+            )
+
+        content = msg.get("content") or ""
+
+        if isinstance(content, list):
+            parts = []
+
+            for item in content:
+                if isinstance(item, dict):
+                    text = item.get("text")
+                    if text:
+                        parts.append(str(text))
+
+            content = "".join(parts)
+
+        if not str(content).strip():
+            raise ProviderError(
+                f"{self.name} empty content",
+                None,
+                key_related=False,
+            )
+
+        return str(content)
+
+
+
+====================================================================================================
+FILE: router.py
+PATH: ./app/providers/router.py
+====================================================================================================
+
+import asyncio
+import logging
+from dataclasses import dataclass
+from typing import Any, Dict, List, Optional
+
+from ..config import ModelSpec, Settings
+from ..utils.jsonx import parse_json_loose
+from .base import BaseProvider
+from .gemini import GeminiProvider
+from .key_pool import KeyPool
+from .openai_compat import OpenAICompatProvider
+
+log = logging.getLogger(__name__)
+
+
+@dataclass
+class ModelResult:
+    spec: ModelSpec
+    ok: bool
+    data: Optional[Dict[str, Any]] = None
+    error: str = ""
+    latency_ms: int = 0
+    raw: str = ""
+
+
+class LLMRouter:
+    def __init__(self, settings: Settings):
+        self.settings = settings
+        self.providers: Dict[str, BaseProvider] = {}
+
+        if settings.gemini_keys:
+            self.providers["gemini"] = GeminiProvider(
+                KeyPool(
+                    "gemini",
+                    settings.gemini_keys,
+                )
+            )
+
+        if settings.groq_keys:
+            self.providers["groq"] = OpenAICompatProvider(
+                "groq",
+                "https://api.groq.com/openai/v1",
+                KeyPool(
+                    "groq",
+                    settings.groq_keys,
+                ),
+                supports_json_mode=True,
+                max_concurrency=4,
+            )
+
+        if settings.nvidia_keys:
+            self.providers["nvidia"] = OpenAICompatProvider(
+                "nvidia",
+                "https://integrate.api.nvidia.com/v1",
+                KeyPool(
+                    "nvidia",
+                    settings.nvidia_keys,
+                ),
+                supports_json_mode=False,
+                timeout=240.0,
+                max_concurrency=3,
+            )
+
+        log.info(
+            "Providers ready: %s",
+            ", ".join(
+                f"{k}({len(v.pool)} keys)"
+                for k, v in self.providers.items()
+            ),
+        )
+
+    def has(self, provider: str) -> bool:
+        return provider in self.providers
+
+    async def close(self) -> None:
+        for provider in self.providers.values():
+            await provider.close()
+
+    async def ask_json(
+        self,
+        spec: ModelSpec,
+        system: str,
+        user: str,
+        *,
+        temperature: float = 0.1,
+        max_tokens: int = 1200,
+    ) -> ModelResult:
+        """
+        اجرای یک مدل.
+        خود provider مسئول failover بین API key های همان provider است.
+        """
+
+        provider = self.providers.get(spec.provider)
+
+        if provider is None:
+            return ModelResult(
+                spec=spec,
+                ok=False,
+                error=f"provider '{spec.provider}' not configured",
+            )
+
+        try:
+            response = await provider.chat(
+                spec.model_id,
+                system,
+                user,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                json_mode=False,
+            )
+
+            data = parse_json_loose(response.text)
+
+            if not isinstance(data, dict):
+                data = {"items": data}
+
+            return ModelResult(
+                spec=spec,
+                ok=True,
+                data=data,
+                latency_ms=response.latency_ms,
+                raw=response.text,
+            )
+
+        except Exception as e:  # noqa: BLE001
+            log.warning(
+                "model %s failed: %s",
+                spec.name,
+                str(e)[:300],
+            )
+
+            return ModelResult(
+                spec=spec,
+                ok=False,
+                error=str(e)[:500],
+            )
+
+    async def ask_many_json(
+        self,
+        specs: List[ModelSpec],
+        system: str,
+        user: str,
+        **kwargs,
+    ) -> List[ModelResult]:
+        """
+        برای Stage 1-4 همچنان موازی اجرا می‌شود.
+        Final Layer از این تابع استفاده نمی‌کند.
+        """
+
+        return list(
+            await asyncio.gather(
+                *(
+                    self.ask_json(
+                        spec,
+                        system,
+                        user,
+                        **kwargs,
+                    )
+                    for spec in specs
+                )
+            )
+        )
+
+    async def ask_final_sequential(
+        self,
+        specs: List[ModelSpec],
+        system: str,
+        user: str,
+        *,
+        temperature: float = 0.2,
+        max_tokens: int = 2000,
+    ) -> List[ModelResult]:
+        """
+        Final Layer:
+        مدل‌ها دقیقاً به ترتیب اجرا می‌شوند.
+
+        اولین مدل موفق متوقف می‌شود.
+        مدل‌های بعدی فقط در صورت شکست اجرا می‌شوند.
+        """
+
+        results: List[ModelResult] = []
+
+        for index, spec in enumerate(specs, start=1):
+
+            if not self.has(spec.provider):
+                result = ModelResult(
+                    spec=spec,
+                    ok=False,
+                    error=(
+                        f"provider '{spec.provider}' "
+                        "not configured"
+                    ),
+                )
+
+                results.append(result)
+
+                log.warning(
+                    "Final fallback %d/%d SKIP %s: provider unavailable",
+                    index,
+                    len(specs),
+                    spec.name,
+                )
+
+                continue
+
+            log.info(
+                "Final fallback %d/%d START: %s",
+                index,
+                len(specs),
+                spec.name,
+            )
+
+            result = await self.ask_json(
+                spec,
+                system,
+                user,
+                temperature=temperature,
+                max_tokens=max_tokens,
+            )
+
+            results.append(result)
+
+            if result.ok and result.data:
+                log.info(
+                    "Final fallback %d/%d SUCCESS: %s",
+                    index,
+                    len(specs),
+                    spec.name,
+                )
+
+                # اولین مدل موفق
+                break
+
+            log.warning(
+                "Final fallback %d/%d FAILED: %s | %s",
+                index,
+                len(specs),
+                spec.name,
+                result.error[:300],
+            )
+
+        return results
+
+    async def embed(self, text: str) -> List[float]:
+        provider = self.providers.get("gemini")
+
+        if not isinstance(provider, GeminiProvider):
+            raise RuntimeError(
+                "Gemini provider required for embeddings"
+            )
+
+        return await provider.embed(
+            text,
+            self.settings.embed_model,
+            self.settings.embed_dim,
+        )
+
+    def status(self) -> Dict[str, List[dict]]:
+        return {
+            name: provider.pool.snapshot()
+            for name, provider in self.providers.items()
+        }
+
+
+
+====================================================================================================
+FILE: __init__.py
+PATH: ./app/providers/__init__.py
+====================================================================================================
+
+
+
+
+====================================================================================================
+FILE: gemini.py
+PATH: ./app/providers/gemini.py
+====================================================================================================
+
+from typing import List
+
+import numpy as np
+
+from .base import BaseProvider, ProviderError
+
+GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta"
+
+
+class GeminiProvider(BaseProvider):
+    name = "gemini"
+
+    async def _chat_once(self, key, model_id, system, user, temperature, max_tokens, json_mode) -> str:
+        is_gemma = "gemma" in model_id.lower()
+        gen_cfg = {"temperature": temperature, "maxOutputTokens": max_tokens}
+        if json_mode and not is_gemma:
+            gen_cfg["responseMimeType"] = "application/json"
+        body = {
+            "contents": [{"role": "user", "parts": [{"text": user if not is_gemma else f"{system}\n\n{user}"}]}],
+            "generationConfig": gen_cfg,
+        }
+        if not is_gemma:
+            body["system_instruction"] = {"parts": [{"text": system}]}
+        resp = await self.client.post(
+            f"{GEMINI_BASE}/models/{model_id}:generateContent",
+            headers={"x-goog-api-key": key, "Content-Type": "application/json"},
+            json=body,
+        )
+        self._raise_for_status(resp, "gemini")
+        data = resp.json()
+        cands = data.get("candidates") or []
+        if not cands:
+            raise ProviderError(f"gemini no candidates: {str(data)[:200]}", None, key_related=False)
+        parts = cands[0].get("content", {}).get("parts", [])
+        text = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
+        if not text.strip():
+            raise ProviderError("gemini empty text", None, key_related=False)
+        return text
+
+    async def embed(self, text: str, model_id: str, dimensions: int = 1536) -> List[float]:
+        async def _call(key: str) -> List[float]:
+            resp = await self.client.post(
+                f"{GEMINI_BASE}/models/{model_id}:embedContent",
+                headers={"x-goog-api-key": key, "Content-Type": "application/json"},
+                json={
+                    "model": f"models/{model_id}",
+                    "content": {"parts": [{"text": text}]},
+                    "taskType": "SEMANTIC_SIMILARITY",
+                    "outputDimensionality": dimensions,
+                },
+            )
+            self._raise_for_status(resp, "gemini-embed")
+            values = resp.json().get("embedding", {}).get("values")
+            if not values:
+                raise ProviderError("gemini embed empty", None, key_related=False)
+            v = np.asarray(values, dtype=np.float32)
+            n = np.linalg.norm(v)
+            return (v / n).tolist() if n else v.tolist()
+
+        vec, _ = await self._with_failover(_call, what="embed")
+        return vec
+
+
+
+====================================================================================================
+FILE: jsonx.py
+PATH: ./app/utils/jsonx.py
+====================================================================================================
+
+import json
+import re
+from typing import Any
+
+
+_THINK_RE = re.compile(r"<think>.*?</think>", flags=re.S | re.I)
+_FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)```", flags=re.S | re.I)
+
+
+def _extract_balanced_json(text: str) -> Any:
+    """
+    اولین JSON object/array متوازن را از متن پیدا می‌کند.
+    با متن قبل/بعد از JSON و چند JSON پشت سر هم کنار می‌آید.
+    """
+    candidates = []
+
+    for opener, closer in (("{", "}"), ("[", "]")):
+        start = text.find(opener)
+
+        while start != -1:
+            depth = 0
+            in_str = False
+            esc = False
+
+            for i in range(start, len(text)):
+                ch = text[i]
+
+                if in_str:
+                    if esc:
+                        esc = False
+                    elif ch == "\\":
+                        esc = True
+                    elif ch == '"':
+                        in_str = False
+                    continue
+
+                if ch == '"':
+                    in_str = True
+                elif ch == opener:
+                    depth += 1
+                elif ch == closer:
+                    depth -= 1
+
+                    if depth == 0:
+                        fragment = text[start:i + 1]
+
+                        try:
+                            value = json.loads(fragment)
+                            candidates.append((start, value))
+                        except json.JSONDecodeError:
+                            pass
+
+                        break
+
+            start = text.find(opener, start + 1)
+
+    if not candidates:
+        raise ValueError(f"no valid JSON found in: {text[:300]}")
+
+    candidates.sort(key=lambda x: x[0])
+
+    # اولین JSON معتبر
+    return candidates[0][1]
+
+
+def parse_json_loose(text: str) -> Any:
+    """
+    JSON parser مقاوم برای خروجی مدل‌های reasoning/thinking.
+
+    پشتیبانی:
+    - JSON خالص
+    - <think>...</think> + JSON
+    - متن + JSON
+    - ```json ... ```
+    - چند JSON پشت‌سرهم
+    """
+    if text is None:
+        raise ValueError("empty response")
+
+    s = str(text).strip()
+
+    if not s:
+        raise ValueError("empty response")
+
+    # 1) اول تلاش برای JSON خالص
+    try:
+        return json.loads(s)
+    except json.JSONDecodeError:
+        pass
+
+    # 2) حذف thinking block استاندارد
+    s_no_think = _THINK_RE.sub("", s).strip()
+
+    try:
+        return json.loads(s_no_think)
+    except json.JSONDecodeError:
+        pass
+
+    # 3) استخراج fenced JSON
+    fence = _FENCE_RE.search(s_no_think)
+
+    if fence:
+        fenced = fence.group(1).strip()
+
+        try:
+            return json.loads(fenced)
+        except json.JSONDecodeError:
+            try:
+                return _extract_balanced_json(fenced)
+            except ValueError:
+                pass
+
+    # 4) JSON داخل متن
+    return _extract_balanced_json(s_no_think)
+
+
+def as_float(v: Any, default: float = 0.0) -> float:
+    try:
+        if isinstance(v, str):
+            v = v.strip().rstrip("%")
+        return float(v)
+    except (TypeError, ValueError):
+        return default
+
+
+def as_int(v: Any, default: int = 0) -> int:
+    try:
+        return int(float(str(v).strip()))
+    except (TypeError, ValueError):
+        return default
+
+
+
+====================================================================================================
+FILE: text.py
+PATH: ./app/utils/text.py
+====================================================================================================
+
+import hashlib
+import re
+import unicodedata
+from typing import List
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+import numpy as np
+
+_CHAR_MAP = {
+    "\u2018": "'", "\u2019": "'", "\u201a": "'", "\u201c": '"', "\u201d": '"',
+    "\u2013": "-", "\u2014": "-", "\u00a0": " ", "\u2026": "...",
+}
+# کاراکترهای مالی مهم که حفظ می‌شوند
+_KEEP_PUNCT = set("$%+-?!.")
+_TRACKING_PREFIXES = ("utm_", "fbclid", "gclid", "mc_cid", "mc_eid", "ref_src", "igshid")
+
+
+def clean_url(url: str) -> str:
+    if not url:
+        return ""
+    try:
+        parts = urlsplit(url.strip())
+        query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=False)
+                 if not k.lower().startswith(_TRACKING_PREFIXES)]
+        return urlunsplit((parts.scheme.lower(), parts.netloc.lower(), parts.path.rstrip("/"),
+                           urlencode(query), ""))
+    except Exception:
+        return url.strip()
+
+
+def normalize(text: str) -> str:
+    text = unicodedata.normalize("NFKC", text or "")
+    for a, b in _CHAR_MAP.items():
+        text = text.replace(a, b)
+    text = re.sub(r"https?://\S+", " ", text)
+    text = text.lower()
+    text = "".join(ch if (ch.isalnum() or ch.isspace() or ch in _KEEP_PUNCT) else " " for ch in text)
+    text = re.sub(r"\s+", " ", text).strip()
+    return text
+
+
+def sha256(s: str) -> str:
+    return hashlib.sha256(s.encode("utf-8")).hexdigest()
+
+
+def exact_hash(title: str, content: str) -> str:
+    return sha256(f"{(title or '').strip()}\n{(content or '').strip()}")
+
+
+def normalized_hash(title: str, content: str) -> str:
+    return sha256(normalize(f"{title}\n{content}"))
+
+
+def cosine(a: List[float], b: List[float]) -> float:
+    va, vb = np.asarray(a, dtype=np.float32), np.asarray(b, dtype=np.float32)
+    na, nb = np.linalg.norm(va), np.linalg.norm(vb)
+    if na == 0 or nb == 0:
+        return 0.0
+    return float(np.dot(va, vb) / (na * nb))
+
+
+def truncate(text: str, limit: int) -> str:
+    text = text or ""
+    return text if len(text) <= limit else text[:limit] + " ..."
+
+
+
+====================================================================================================
+FILE: __init__.py
+PATH: ./app/utils/__init__.py
+====================================================================================================
+
+
+
+
+====================================================================================================
+FILE: models.py
+PATH: ./app/db/models.py
+====================================================================================================
+
+from datetime import datetime
+
+from sqlalchemy import (JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text)
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+def utcnow() -> datetime:
+    return datetime.utcnow()
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class NewsItem(Base):
+    __tablename__ = "news_items"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    source: Mapped[str] = mapped_column(String(64))
+    url: Mapped[str] = mapped_column(String(1024), default="")
+    title: Mapped[str] = mapped_column(Text, default="")
+    content: Mapped[str] = mapped_column(Text, default="")
+    published_at: Mapped[datetime] = mapped_column(DateTime, nullable=True)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    exact_hash: Mapped[str] = mapped_column(String(64), index=True)
+    normalized_hash: Mapped[str] = mapped_column(String(64), index=True)
+    embedding: Mapped[list] = mapped_column(JSON, nullable=True)
+    event_id: Mapped[int] = mapped_column(ForeignKey("events.id"), nullable=True, index=True)
+    dedup_result: Mapped[str] = mapped_column(String(16), default="")   # NEW / UPDATE / DUPLICATE
+    pipeline_status: Mapped[str] = mapped_column(String(32), default="pending")
+    dropped_at_stage: Mapped[str] = mapped_column(String(16), default="")
+
+
+Index("ix_news_url", NewsItem.url)
+
+
+class Event(Base):
+    __tablename__ = "events"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    title: Mapped[str] = mapped_column(Text, default="")
+    event_type: Mapped[str] = mapped_column(String(48), index=True)
+    entity: Mapped[str] = mapped_column(String(128), default="")
+    assets: Mapped[list] = mapped_column(JSON, default=list)
+    action: Mapped[str] = mapped_column(String(64), default="")
+    target: Mapped[str] = mapped_column(String(128), default="")
+    status: Mapped[str] = mapped_column(String(32), default="REPORTED")
+    state: Mapped[dict] = mapped_column(JSON, default=dict)
+    key_claims: Mapped[list] = mapped_column(JSON, default=list)
+    embedding: Mapped[list] = mapped_column(JSON, nullable=True)
+    update_count: Mapped[int] = mapped_column(Integer, default=0)
+    article_count: Mapped[int] = mapped_column(Integer, default=1)
+    importance: Mapped[float] = mapped_column(Float, default=0.0)
+    sources: Mapped[list] = mapped_column(JSON, default=list)
+
+
+class EventUpdate(Base):
+    __tablename__ = "event_updates"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    event_id: Mapped[int] = mapped_column(ForeignKey("events.id"), index=True)
+    news_id: Mapped[int] = mapped_column(ForeignKey("news_items.id"))
+    changes: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class ModelVote(Base):
+    __tablename__ = "model_votes"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    news_id: Mapped[int] = mapped_column(ForeignKey("news_items.id"), index=True)
+    event_id: Mapped[int] = mapped_column(ForeignKey("events.id"), nullable=True, index=True)
+    stage: Mapped[str] = mapped_column(String(16), index=True)
+    model_name: Mapped[str] = mapped_column(String(128), index=True)
+    ok: Mapped[bool] = mapped_column(Boolean, default=True)
+    output: Mapped[dict] = mapped_column(JSON, nullable=True)
+    error: Mapped[str] = mapped_column(Text, default="")
+    latency_ms: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class Analysis(Base):
+    __tablename__ = "analyses"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    event_id: Mapped[int] = mapped_column(ForeignKey("events.id"), index=True)
+    news_id: Mapped[int] = mapped_column(ForeignKey("news_items.id"))
+    stage1: Mapped[dict] = mapped_column(JSON, nullable=True)
+    stage2: Mapped[dict] = mapped_column(JSON, nullable=True)
+    stage3: Mapped[dict] = mapped_column(JSON, nullable=True)
+    stage4: Mapped[dict] = mapped_column(JSON, nullable=True)
+    stage5: Mapped[dict] = mapped_column(JSON, nullable=True)
+    final: Mapped[dict] = mapped_column(JSON, nullable=True)
+    final_layer: Mapped[str] = mapped_column(String(16), default="")   # stage4 / stage5 / final
+    is_critical: Mapped[bool] = mapped_column(Boolean, default=False)
+    alerted: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+
+
+class Prediction(Base):
+    __tablename__ = "predictions"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    analysis_id: Mapped[int] = mapped_column(ForeignKey("analyses.id"), index=True)
+    event_id: Mapped[int] = mapped_column(ForeignKey("events.id"), index=True)
+    news_id: Mapped[int] = mapped_column(ForeignKey("news_items.id"))
+    asset: Mapped[str] = mapped_column(String(16), index=True)
+    event_type: Mapped[str] = mapped_column(String(48), default="")
+    layer: Mapped[str] = mapped_column(String(16), default="")
+    direction: Mapped[str] = mapped_column(String(12))
+    magnitude: Mapped[str] = mapped_column(String(12))
+    expected_min_pct: Mapped[float] = mapped_column(Float, default=0.0)
+    expected_max_pct: Mapped[float] = mapped_column(Float, default=0.0)
+    confidence: Mapped[float] = mapped_column(Float, default=0.0)
+    horizon_minutes: Mapped[int] = mapped_column(Integer, default=180)
+    entry_price: Mapped[float] = mapped_column(Float, nullable=True)
+    status: Mapped[str] = mapped_column(String(16), default="OPEN", index=True)  # OPEN / EVALUATED / CLOSED / NO_PRICE
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+
+
+class Observation(Base):
+    __tablename__ = "observations"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    prediction_id: Mapped[int] = mapped_column(ForeignKey("predictions.id"), index=True)
+    horizon_minutes: Mapped[int] = mapped_column(Integer)
+    price: Mapped[float] = mapped_column(Float)
+    change_pct: Mapped[float] = mapped_column(Float)
+    observed_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class Outcome(Base):
+    __tablename__ = "outcomes"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    prediction_id: Mapped[int] = mapped_column(ForeignKey("predictions.id"), unique=True)
+    actual_direction: Mapped[str] = mapped_column(String(12))
+    actual_change_pct: Mapped[float] = mapped_column(Float)
+    direction_correct: Mapped[bool] = mapped_column(Boolean)
+    magnitude_error_pct: Mapped[float] = mapped_column(Float)
+    score: Mapped[float] = mapped_column(Float)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class ModelPerformance(Base):
+    __tablename__ = "model_performance"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    model_name: Mapped[str] = mapped_column(String(128), index=True)
+    stage: Mapped[str] = mapped_column(String(16))
+    event_type: Mapped[str] = mapped_column(String(48))
+    asset: Mapped[str] = mapped_column(String(16))
+    total: Mapped[int] = mapped_column(Integer, default=0)
+    correct: Mapped[int] = mapped_column(Integer, default=0)
+    score_sum: Mapped[float] = mapped_column(Float, default=0.0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+Index("ix_perf_key", ModelPerformance.model_name, ModelPerformance.stage,
+      ModelPerformance.event_type, ModelPerformance.asset, unique=True)
+
+
+
+====================================================================================================
+FILE: repository.py
+PATH: ./app/db/repository.py
+====================================================================================================
+
+import os
+from contextlib import contextmanager
+from datetime import datetime, timedelta
+from typing import Dict, List, Optional
+
+from sqlalchemy import create_engine, func, select
+from sqlalchemy.orm import Session, sessionmaker
+
+from .models import (Analysis, Base, Event, EventUpdate, ModelPerformance, ModelVote, NewsItem,
+                     Observation, Outcome, Prediction, utcnow)
+
+
+class Database:
+    def __init__(self, url: str):
+        if url.startswith("sqlite:///"):
+            path = url.replace("sqlite:///", "", 1)
+            d = os.path.dirname(path)
+            if d:
+                os.makedirs(d, exist_ok=True)
+        self.engine = create_engine(url, future=True, connect_args={"check_same_thread": False}
+                                    if url.startswith("sqlite") else {})
+        Base.metadata.create_all(self.engine)
+        self._Session = sessionmaker(self.engine, expire_on_commit=False)
+
+    @contextmanager
+    def session(self):
+        s: Session = self._Session()
+        try:
+            yield s
+            s.commit()
+        except Exception:
+            s.rollback()
+            raise
+        finally:
+            s.close()
+
+    # ---------- News ----------
+    def news_exists(self, url: str, exact_hash: str) -> bool:
+        with self.session() as s:
+            q = select(NewsItem.id).where((NewsItem.exact_hash == exact_hash) |
+                                          ((NewsItem.url == url) & (NewsItem.url != "")))
+            return s.execute(q).first() is not None
+
+    def find_news_by_hash(self, exact_hash: str, normalized_hash: str) -> Optional[NewsItem]:
+        with self.session() as s:
+            return s.execute(select(NewsItem).where(
+                (NewsItem.exact_hash == exact_hash) | (NewsItem.normalized_hash == normalized_hash)
+            ).order_by(NewsItem.id.desc())).scalars().first()
+
+    def add_news(self, **kw) -> NewsItem:
+        with self.session() as s:
+            n = NewsItem(**kw)
+            s.add(n)
+            s.flush()
+            return n
+
+    def update_news(self, news_id: int, **kw) -> None:
+        with self.session() as s:
+            n = s.get(NewsItem, news_id)
+            for k, v in kw.items():
+                setattr(n, k, v)
+
+    # ---------- Events ----------
+    def recent_events(self, days: int) -> List[Event]:
+        since = utcnow() - timedelta(days=days)
+        with self.session() as s:
+            return list(s.execute(select(Event).where(Event.updated_at >= since)).scalars().all())
+
+    def get_event(self, event_id: int) -> Optional[Event]:
+        with self.session() as s:
+            return s.get(Event, event_id)
+
+    def create_event(self, **kw) -> Event:
+        with self.session() as s:
+            e = Event(**kw)
+            s.add(e)
+            s.flush()
+            return e
+
+    def apply_event_update(self, event_id: int, news_id: int, new_state: dict, new_claims: List[str],
+                           status: str, changes: dict, source: str) -> None:
+        with self.session() as s:
+            e = s.get(Event, event_id)
+            merged = dict(e.state or {})
+            merged.update({k: v for k, v in new_state.items() if v not in (None, "", [])})
+            e.state = merged
+            claims = list(e.key_claims or [])
+            for c in new_claims:
+                if c not in claims:
+                    claims.append(c)
+            e.key_claims = claims[-30:]
+            e.status = status or e.status
+            e.update_count += 1
+            e.article_count += 1
+            e.updated_at = utcnow()
+            srcs = list(e.sources or [])
+            if source and source not in srcs:
+                srcs.append(source)
+            e.sources = srcs
+            s.add(EventUpdate(event_id=event_id, news_id=news_id, changes=changes))
+
+    def touch_event_duplicate(self, event_id: int, source: str) -> None:
+        with self.session() as s:
+            e = s.get(Event, event_id)
+            e.article_count += 1
+            srcs = list(e.sources or [])
+            if source and source not in srcs:
+                srcs.append(source)
+            e.sources = srcs
+
+    def set_event_importance(self, event_id: int, importance: float) -> None:
+        with self.session() as s:
+            e = s.get(Event, event_id)
+            e.importance = max(e.importance or 0.0, importance)
+
+    def event_updates(self, event_id: int, limit: int = 10) -> List[EventUpdate]:
+        with self.session() as s:
+            return list(s.execute(select(EventUpdate).where(EventUpdate.event_id == event_id)
+                                  .order_by(EventUpdate.id.desc()).limit(limit)).scalars().all())
+
+    # ---------- Votes / Analysis ----------
+    def add_votes(self, rows: List[dict]) -> None:
+        with self.session() as s:
+            s.add_all([ModelVote(**r) for r in rows])
+
+    def votes_for(self, news_id: int, stage: str) -> List[ModelVote]:
+        with self.session() as s:
+            return list(s.execute(select(ModelVote).where(
+                (ModelVote.news_id == news_id) & (ModelVote.stage == stage) & (ModelVote.ok.is_(True))
+            )).scalars().all())
+
+    def create_analysis(self, **kw) -> Analysis:
+        with self.session() as s:
+            a = Analysis(**kw)
+            s.add(a)
+            s.flush()
+            return a
+
+    def update_analysis(self, analysis_id: int, **kw) -> None:
+        with self.session() as s:
+            a = s.get(Analysis, analysis_id)
+            for k, v in kw.items():
+                setattr(a, k, v)
+
+    def recent_analyses(self, limit: int = 5) -> List[Analysis]:
+        with self.session() as s:
+            return list(s.execute(select(Analysis).where(Analysis.alerted.is_(True))
+                                  .order_by(Analysis.id.desc()).limit(limit)).scalars().all())
+
+    def related_events(self, event_type: str, assets: List[str], exclude_id: int, days: int = 30,
+                       limit: int = 3) -> List[Dict]:
+        """رویدادهای مشابه گذشته همراه با نتیجه پیش‌بینی‌شان (برای Stage 5)."""
+        since = utcnow() - timedelta(days=days)
+        with self.session() as s:
+            evs = s.execute(select(Event).where((Event.event_type == event_type) & (Event.id != exclude_id) &
+                                                (Event.created_at >= since))
+                            .order_by(Event.importance.desc(), Event.id.desc()).limit(limit * 3)).scalars().all()
+            out = []
+            for e in evs:
+                if assets and not set(assets) & set(e.assets or []):
+                    continue
+                preds = s.execute(select(Prediction, Outcome).join(Outcome, Outcome.prediction_id == Prediction.id,
+                                                                   isouter=True)
+                                  .where(Prediction.event_id == e.id)).all()
+                out.append({
+                    "event_id": e.id, "title": e.title, "date": e.created_at.isoformat(), "status": e.status,
+                    "state": e.state,
+                    "predictions": [{
+                        "asset": p.asset, "direction": p.direction, "expected": [p.expected_min_pct, p.expected_max_pct],
+                        "actual_change_pct": o.actual_change_pct if o else None,
+                        "direction_correct": o.direction_correct if o else None,
+                    } for p, o in preds],
+                })
+                if len(out) >= limit:
+                    break
+            return out
+
+    # ---------- Predictions / Feedback ----------
+    def create_prediction(self, **kw) -> Prediction:
+        with self.session() as s:
+            p = Prediction(**kw)
+            s.add(p)
+            s.flush()
+            return p
+
+    def open_predictions(self) -> List[Prediction]:
+        with self.session() as s:
+            return list(s.execute(select(Prediction).where(Prediction.status.in_(["OPEN", "EVALUATED"])))
+                        .scalars().all())
+
+    def observed_horizons(self, prediction_id: int) -> List[int]:
+        with self.session() as s:
+            return [r[0] for r in s.execute(select(Observation.horizon_minutes)
+                                            .where(Observation.prediction_id == prediction_id)).all()]
+
+    def add_observation(self, **kw) -> None:
+        with self.session() as s:
+            s.add(Observation(**kw))
+
+    def set_prediction_status(self, prediction_id: int, status: str) -> None:
+        with self.session() as s:
+            s.get(Prediction, prediction_id).status = status
+
+    def has_outcome(self, prediction_id: int) -> bool:
+        with self.session() as s:
+            return s.execute(select(Outcome.id).where(Outcome.prediction_id == prediction_id)).first() is not None
+
+    def add_outcome(self, **kw) -> Outcome:
+        with self.session() as s:
+            o = Outcome(**kw)
+            s.add(o)
+            s.flush()
+            return o
+
+    def upsert_performance(self, model_name: str, stage: str, event_type: str, asset: str,
+                           correct: bool, score: float) -> None:
+        with self.session() as s:
+            row = s.execute(select(ModelPerformance).where(
+                (ModelPerformance.model_name == model_name) & (ModelPerformance.stage == stage) &
+                (ModelPerformance.event_type == event_type) & (ModelPerformance.asset == asset)
+            )).scalars().first()
+            if row is None:
+                row = ModelPerformance(model_name=model_name, stage=stage, event_type=event_type, asset=asset)
+                s.add(row)
+            row.total += 1
+            row.correct += 1 if correct else 0
+            row.score_sum += score
+            row.updated_at = utcnow()
+
+    def performance_report(self) -> List[Dict]:
+        with self.session() as s:
+            rows = s.execute(select(ModelPerformance.model_name, ModelPerformance.stage,
+                                    func.sum(ModelPerformance.total), func.sum(ModelPerformance.correct),
+                                    func.sum(ModelPerformance.score_sum))
+                             .group_by(ModelPerformance.model_name, ModelPerformance.stage)).all()
+            return [{"model": m, "stage": st, "total": int(t or 0),
+                     "accuracy": (c or 0) / t if t else 0.0, "avg_score": (sc or 0) / t if t else 0.0}
+                    for m, st, t, c, sc in rows]
+
+    def performance_by_event_type(self, model_name: str) -> List[Dict]:
+        with self.session() as s:
+            rows = s.execute(select(ModelPerformance.event_type, ModelPerformance.asset, ModelPerformance.total,
+                                    ModelPerformance.correct)
+                             .where(ModelPerformance.model_name == model_name)).all()
+            return [{"event_type": et, "asset": a, "total": t, "accuracy": c / t if t else 0} for et, a, t, c in rows]
+
+    def stats(self) -> Dict[str, int]:
+        with self.session() as s:
+            def cnt(model, *conds):
+                q = select(func.count()).select_from(model)
+                for c in conds:
+                    q = q.where(c)
+                return int(s.execute(q).scalar() or 0)
+            return {
+                "news": cnt(NewsItem), "events": cnt(Event),
+                "duplicates": cnt(NewsItem, NewsItem.dedup_result == "DUPLICATE"),
+                "updates": cnt(NewsItem, NewsItem.dedup_result == "UPDATE"),
+                "analyses": cnt(Analysis), "alerts": cnt(Analysis, Analysis.alerted.is_(True)),
+                "critical": cnt(Analysis, Analysis.is_critical.is_(True)),
+                "predictions": cnt(Prediction), "outcomes": cnt(Outcome),
+            }
+
+
+
+====================================================================================================
+FILE: __init__.py
+PATH: ./app/db/__init__.py
+====================================================================================================
+
+
+
+
+====================================================================================================
+FILE: stage5_deep.py
+PATH: ./app/pipeline/stage5_deep.py
+====================================================================================================
+
+import json
+from typing import Dict, List, Tuple
+
+from ..config import Settings
+from ..providers.router import LLMRouter, ModelResult
+from .consensus import impact_consensus, mag_rank, max_magnitude, min_agreement
+from .prompts import STAGE5_SYSTEM
+
+
+class Stage5:
+    def __init__(self, settings: Settings, router: LLMRouter):
+        self.s, self.router = settings, router
+
+    def should_run(self, event_type: str, stage2: Dict, stage4: Dict) -> Tuple[bool, str]:
+        assets = stage4.get("assets", {})
+        if not assets:
+            return False, "no assets"
+        if mag_rank(max_magnitude(assets)) >= mag_rank("HIGH"):
+            return True, "high magnitude"
+        if min_agreement(assets) < 0.6:
+            return True, "low model agreement"
+        if event_type.upper() in self.s.critical_event_types:
+            return True, f"critical event type {event_type}"
+        if stage2.get("importance", 0) >= 8:
+            return True, "high importance"
+        return False, "routine"
+
+    @staticmethod
+    def build_context(article: str, event_dump: Dict, history: List[Dict], related: List[Dict],
+                      market_ctx: str, stage2: Dict, stage3: Dict, stage4: Dict) -> str:
+        return (
+            f"=== NEWS ===\n{article}\n\n"
+            f"=== EVENT STATE ===\n{json.dumps(event_dump, ensure_ascii=False, default=str)}\n\n"
+            f"=== EVENT UPDATE HISTORY (latest first) ===\n{json.dumps(history, ensure_ascii=False, default=str)}\n\n"
+            f"=== RELATED HISTORICAL EVENTS WITH REALIZED OUTCOMES ===\n"
+            f"{json.dumps(related, ensure_ascii=False, default=str)}\n\n"
+            f"=== MARKET CONTEXT ===\n{market_ctx}\n\n"
+            f"=== STAGE 2 (market significance) ===\n{json.dumps(stage2, ensure_ascii=False)}\n\n"
+            f"=== STAGE 3 (affected assets) ===\n{json.dumps(stage3.get('assets', []), ensure_ascii=False)}\n\n"
+            f"=== STAGE 4 CONSENSUS + PER-MODEL VOTES ===\n{json.dumps(stage4.get('assets', {}), ensure_ascii=False)}\n"
+        )
+
+    async def run(self, context: str, allowed_assets: List[str]) -> Tuple[Dict, List[ModelResult]]:
+        results = await self.router.ask_many_json(self.s.stage5_models, STAGE5_SYSTEM, context,
+                                                  max_tokens=1800, temperature=0.2)
+        cons = impact_consensus(results, allowed_assets)
+        oks = [r for r in results if r.ok and r.data]
+        cons["is_critical"] = any(bool(r.data.get("is_critical")) for r in oks)
+        cons["novelty"] = [r.data.get("novelty") for r in oks]
+        cons["cross_check_notes"] = " | ".join(str(r.data.get("cross_check_notes", "")) for r in oks)[:1200]
+        cons["key_risks"] = sorted({k for r in oks for k in (r.data.get("key_risks") or []) if isinstance(k, str)})[:6]
+        return cons, results
+
+
+
+====================================================================================================
+FILE: stage2_market.py
+PATH: ./app/pipeline/stage2_market.py
+====================================================================================================
+
+from typing import Dict, List, Tuple
+
+from ..config import Settings
+from ..providers.router import LLMRouter, ModelResult
+from .consensus import stage2_consensus
+from .prompts import STAGE2_SYSTEM
+
+
+class Stage2:
+    def __init__(self, settings: Settings, router: LLMRouter):
+        self.s, self.router = settings, router
+
+    async def run(self, article: str, facts_block: str) -> Tuple[Dict, List[ModelResult]]:
+        user = f"{article}\n\nEXTRACTED EVENT STATE:\n{facts_block}"
+        results = await self.router.ask_many_json(self.s.stage_models, STAGE2_SYSTEM, user, max_tokens=1050)
+        return stage2_consensus(results, self.s.stage2_min_yes), results
+
+
+
+====================================================================================================
+FILE: final_nvidia.py
+PATH: ./app/pipeline/final_nvidia.py
+====================================================================================================
+
+import json
+import logging
+from typing import Dict, List, Tuple
+
+from ..config import Settings
+from ..providers.router import LLMRouter, ModelResult
+from .consensus import impact_consensus
+from .prompts import FINAL_SYSTEM
+
+log = logging.getLogger(__name__)
+
+
+class FinalLayer:
+    def __init__(
+        self,
+        settings: Settings,
+        router: LLMRouter,
+    ):
+        self.s = settings
+        self.router = router
+
+    def available(self) -> bool:
+        """
+        حداقل یک provider از Final Layer باید در دسترس باشد.
+        """
+        return any(
+            self.router.has(spec.provider)
+            for spec in self.s.final_models
+        )
+
+    async def run(
+        self,
+        stage5_context: str,
+        stage5: Dict,
+        allowed_assets: List[str],
+    ) -> Tuple[Dict, List[ModelResult]]:
+
+        s5 = {
+            key: value
+            for key, value in stage5.items()
+            if key != "responding"
+        }
+
+        context = (
+            f"{stage5_context}\n"
+            f"=== STAGE 5 DEEP ANALYSIS ===\n"
+            f"{json.dumps(s5, ensure_ascii=False)}\n"
+        )
+
+        # ترتیب FINAL_MODELS دقیقاً از config حفظ می‌شود.
+        specs = [
+            spec
+            for spec in self.s.final_models
+            if self.router.has(spec.provider)
+        ]
+
+        if not specs:
+            log.warning(
+                "Final layer unavailable: no configured providers"
+            )
+
+            return {
+                "assets": {},
+                "verdict_summary": "",
+                "key_risks": [],
+                "disagreements": [],
+                "models_ok": [],
+                "models_failed": [],
+                "fallback_exhausted": True,
+            }, []
+
+        log.info(
+            "FINAL sequential fallback chain: %s",
+            " -> ".join(spec.name for spec in specs),
+        )
+
+        # ترتیب:
+        # Kimi K3
+        #   ↓ fail
+        # DeepSeek
+        #   ↓ fail
+        # Nemotron
+        #   ↓ fail
+        # GPT-OSS
+        #   ↓ fail
+        # Gemma
+        #
+        # اولین مدل موفق برنده می‌شود.
+
+        results = await self.router.ask_final_sequential(
+            specs,
+            FINAL_SYSTEM,
+            context,
+            max_tokens=2000,
+            temperature=0.2,
+        )
+
+        successful = [
+            result
+            for result in results
+            if result.ok and result.data
+        ]
+
+        failed = [
+            result
+            for result in results
+            if not result.ok
+        ]
+
+        # اگر هیچ مدلی جواب نداد
+        if not successful:
+            log.error(
+                "FINAL fallback exhausted: all %d models failed",
+                len(results),
+            )
+
+            return {
+                "assets": {},
+                "verdict_summary": "",
+                "key_risks": [],
+                "disagreements": [],
+                "models_ok": [],
+                "models_failed": [
+                    result.spec.name
+                    for result in failed
+                ],
+                "fallback_exhausted": True,
+            }, results
+
+        # فقط اولین مدل موفق، مدل نهایی است.
+        winner = successful[0]
+
+        log.info(
+            "FINAL winner: %s",
+            winner.spec.name,
+        )
+
+        # Consensus روی فقط winner انجام می‌شود.
+        cons = impact_consensus(
+            [winner],
+            allowed_assets,
+        )
+
+        data = winner.data or {}
+
+        verdict = str(
+            data.get(
+                "verdict_summary",
+                "",
+            )
+        )
+
+        risks = data.get(
+            "key_risks",
+            [],
+        ) or []
+
+        if not isinstance(risks, list):
+            risks = [str(risks)]
+
+        disagreements = [
+            {
+                "model": winner.spec.name,
+                "note": str(
+                    data.get(
+                        "disagreements_with_pipeline",
+                        "",
+                    )
+                ),
+            }
+        ]
+
+        cons["verdict_summary"] = verdict[:1500]
+
+        cons["key_risks"] = [
+            str(r)
+            for r in risks[:6]
+            if isinstance(r, (str, int, float))
+        ]
+
+        cons["disagreements"] = disagreements
+
+        cons["models_ok"] = [
+            winner.spec.name,
+        ]
+
+        cons["models_failed"] = [
+            result.spec.name
+            for result in failed
+        ]
+
+        cons["winner"] = winner.spec.name
+
+        cons["fallback_exhausted"] = False
+
+        log.info(
+            "Final layer completed with %s "
+            "(attempts=%d, failed_before_success=%d)",
+            winner.spec.name,
+            len(results),
+            max(0, len(results) - 1),
+        )
+
+        return cons, results
+
+
+
+====================================================================================================
+FILE: stage3_assets.py
+PATH: ./app/pipeline/stage3_assets.py
+====================================================================================================
+
+from typing import Dict, List, Tuple
+
+from ..config import Settings
+from ..providers.router import LLMRouter, ModelResult
+from .consensus import stage3_consensus
+from .prompts import STAGE3_SYSTEM
+
+
+class Stage3:
+    def __init__(self, settings: Settings, router: LLMRouter):
+        self.s, self.router = settings, router
+
+    async def run(self, article: str, facts_block: str) -> Tuple[Dict, List[ModelResult]]:
+        user = f"{article}\n\nEXTRACTED EVENT STATE:\n{facts_block}"
+        results = await self.router.ask_many_json(self.s.stage_models, STAGE3_SYSTEM, user, max_tokens=1600)
+        return stage3_consensus(results), results
+
+
+
+====================================================================================================
+FILE: stage0_dedup.py
+PATH: ./app/pipeline/stage0_dedup.py
+====================================================================================================
+
+import logging
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional
+
+from ..config import Settings
+from ..db.models import Event
+from ..db.repository import Database
+from ..providers.router import LLMRouter
+from ..sources.base import RawNews
+from ..utils.jsonx import as_float
+from ..utils.text import cosine, exact_hash, normalize, normalized_hash, truncate
+from .prompts import FACT_EXTRACTION_SYSTEM, article_block
+
+log = logging.getLogger(__name__)
+
+_STATE_KEYS = ("decision", "date", "amount_usd", "price", "percentage", "count", "location", "time_reference")
+
+
+@dataclass
+class Stage0Result:
+    decision: str                      # DUPLICATE / UPDATE / NEW
+    news_id: int
+    event: Optional[Event] = None
+    facts: Dict[str, Any] = field(default_factory=dict)
+    changes: Dict[str, Any] = field(default_factory=dict)
+    similarity: float = 0.0
+    embedding: Optional[List[float]] = None
+    reason: str = ""
+
+
+class Stage0:
+    def __init__(self, settings: Settings, db: Database, router: LLMRouter):
+        self.s, self.db, self.router = settings, db, router
+
+    # ------------------------------------------------------------------ helpers
+    @staticmethod
+    def _identity_match(facts: dict, ev: Event) -> bool:
+        if (facts.get("event_type") or "OTHER").upper() != (ev.event_type or "OTHER").upper():
+            return False
+        ent_a, ent_b = normalize(facts.get("entity") or ""), normalize(ev.entity or "")
+        ent_ok = bool(ent_a and ent_b) and (ent_a in ent_b or ent_b in ent_a or
+                                            len(set(ent_a.split()) & set(ent_b.split())) >= 1)
+        assets_a, assets_b = set(map(str.upper, facts.get("assets") or [])), set(map(str.upper, ev.assets or []))
+        asset_ok = (not assets_a and not assets_b) or bool(assets_a & assets_b)
+        act_ok = normalize(facts.get("action") or "") == normalize(ev.action or "") or \
+            bool(set(normalize(facts.get("action") or "").split("_")) & set(normalize(ev.action or "").split("_")))
+        return ent_ok and asset_ok and act_ok
+
+    @staticmethod
+    def _diff_state(facts: dict, ev: Event) -> Dict[str, Any]:
+        changes: Dict[str, Any] = {}
+        new_state, old_state = facts.get("state") or {}, ev.state or {}
+        for k in _STATE_KEYS:
+            nv, ov = new_state.get(k), old_state.get(k)
+            if nv in (None, "", []):
+                continue
+            if isinstance(nv, (int, float)) or isinstance(ov, (int, float)):
+                nf, of = as_float(nv, None), as_float(ov, None) if ov not in (None, "") else None
+                if of is None or (nf is not None and of and abs(nf - of) / max(abs(of), 1e-9) > 0.01) or \
+                        (nf is not None and not of):
+                    changes[k] = {"old": ov, "new": nv}
+            elif normalize(str(nv)) != normalize(str(ov or "")):
+                changes[k] = {"old": ov, "new": nv}
+        new_status = (facts.get("status") or "").upper()
+        if new_status and new_status != (ev.status or "").upper():
+            changes["status"] = {"old": ev.status, "new": new_status}
+        old_claims = {normalize(c) for c in (ev.key_claims or [])}
+        novel = [c for c in (facts.get("key_claims") or []) if normalize(c) not in old_claims]
+        # claim جدید فقط وقتی حساب می‌شود که واقعاً متفاوت باشد (نه بازنویسی)
+        truly_novel = [c for c in novel if not any(
+            len(set(normalize(c).split()) & set(o.split())) / max(len(set(normalize(c).split())), 1) > 0.7
+            for o in old_claims)]
+        if truly_novel:
+            changes["new_claims"] = truly_novel
+        return changes
+
+    async def _extract_facts(self, raw: RawNews) -> Dict[str, Any]:
+        user = article_block(raw.title, truncate(raw.content, 3500), raw.source,
+                             raw.published_at.isoformat() if raw.published_at else "unknown")
+        res = await self.router.ask_json(self.s.stage0_fact_model, FACT_EXTRACTION_SYSTEM, user, max_tokens=900)
+        if not res.ok:
+            # fallback به یکی از مدل‌های استخر اصلی
+            for spec in self.s.stage_models:
+                if spec != self.s.stage0_fact_model:
+                    res = await self.router.ask_json(spec, FACT_EXTRACTION_SYSTEM, user, max_tokens=900)
+                    if res.ok:
+                        break
+        facts = res.data if res.ok else {}
+        facts.setdefault("event_type", "OTHER")
+        facts["event_type"] = str(facts["event_type"]).upper()
+        facts.setdefault("assets", [])
+        facts["assets"] = [str(a).upper().replace("$", "") for a in (facts["assets"] or []) if a][:8]
+        facts.setdefault("state", {})
+        facts.setdefault("key_claims", [])
+        return facts
+
+    # ------------------------------------------------------------------ main
+    async def run(self, raw: RawNews) -> Stage0Result:
+        eh, nh = exact_hash(raw.title, raw.content), normalized_hash(raw.title, raw.content)
+
+        # 1) Hash dedup — بدون هزینه
+        prior = self.db.find_news_by_hash(eh, nh)
+        if prior is not None:
+            n = self.db.add_news(source=raw.source, url=raw.url, title=raw.title, content=raw.content,
+                                 published_at=raw.published_at, exact_hash=eh, normalized_hash=nh,
+                                 event_id=prior.event_id, dedup_result="DUPLICATE", pipeline_status="dropped",
+                                 dropped_at_stage="stage0")
+            if prior.event_id:
+                self.db.touch_event_duplicate(prior.event_id, raw.source)
+            return Stage0Result("DUPLICATE", n.id, self.db.get_event(prior.event_id) if prior.event_id else None,
+                                reason="hash match")
+
+        # 2) Embedding + candidate search (7 روز)
+        emb_text = f"{raw.title}\n{truncate(raw.content, 1500)}"
+        embedding = await self.router.embed(emb_text)
+        candidates = []
+        for ev in self.db.recent_events(self.s.search_window_days):
+            if ev.embedding:
+                sim = cosine(embedding, ev.embedding)
+                if sim >= self.s.similarity_threshold:
+                    candidates.append((sim, ev))
+        candidates.sort(key=lambda x: -x[0])
+        candidates = candidates[:3]
+
+        # 3) Fact extraction (یک call ارزان)
+        facts = await self._extract_facts(raw)
+
+        n = self.db.add_news(source=raw.source, url=raw.url, title=raw.title, content=raw.content,
+                             published_at=raw.published_at, exact_hash=eh, normalized_hash=nh,
+                             embedding=embedding, pipeline_status="stage0")
+
+        # 4) Event assignment via identity
+        matched: Optional[Event] = None
+        matched_sim = 0.0
+        for sim, ev in candidates:
+            if self._identity_match(facts, ev) or (sim >= self.s.identity_sim_threshold and
+                                                   facts["event_type"] == (ev.event_type or "").upper()):
+                matched, matched_sim = ev, sim
+                break
+
+        if matched is None:
+            ev = self.db.create_event(
+                title=facts.get("summary") or raw.title, event_type=facts["event_type"],
+                entity=facts.get("entity") or "", assets=facts["assets"], action=facts.get("action") or "",
+                target=facts.get("target") or "", status=(facts.get("status") or "REPORTED").upper(),
+                state=facts.get("state") or {}, key_claims=facts.get("key_claims") or [], embedding=embedding,
+                sources=[raw.source])
+            self.db.update_news(n.id, event_id=ev.id, dedup_result="NEW")
+            log.info("Stage0 NEW  event#%d [%s] %s", ev.id, ev.event_type, raw.title[:70])
+            return Stage0Result("NEW", n.id, ev, facts, {}, max((c[0] for c in candidates), default=0.0),
+                                embedding, "no identity match" if candidates else "no candidates")
+
+        # 5) State comparison
+        changes = self._diff_state(facts, matched)
+        if changes:
+            self.db.apply_event_update(matched.id, n.id, facts.get("state") or {}, facts.get("key_claims") or [],
+                                       (facts.get("status") or "").upper(), changes, raw.source)
+            self.db.update_news(n.id, event_id=matched.id, dedup_result="UPDATE")
+            log.info("Stage0 UPDATE event#%d sim=%.2f changes=%s", matched.id, matched_sim, list(changes))
+            return Stage0Result("UPDATE", n.id, self.db.get_event(matched.id), facts, changes, matched_sim,
+                                embedding, "state changed")
+
+        self.db.touch_event_duplicate(matched.id, raw.source)
+        self.db.update_news(n.id, event_id=matched.id, dedup_result="DUPLICATE", pipeline_status="dropped",
+                            dropped_at_stage="stage0")
+        log.info("Stage0 DUP  event#%d sim=%.2f", matched.id, matched_sim)
+        return Stage0Result("DUPLICATE", n.id, matched, facts, {}, matched_sim, embedding, "same state")
+
+
+
+====================================================================================================
+FILE: consensus.py
+PATH: ./app/pipeline/consensus.py
+====================================================================================================
+
+from collections import Counter
+from statistics import mean, median
+from typing import Any, Dict, List
+
+from ..providers.router import ModelResult
+from ..utils.jsonx import as_float, as_int
+
+
+MAGNITUDES = [
+    "LOW",
+    "MEDIUM",
+    "HIGH",
+    "EXTREME",
+]
+
+DIRECTIONS = {
+    "BULLISH",
+    "BEARISH",
+    "NEUTRAL",
+    "MIXED",
+}
+
+HORIZONS = [
+    15,
+    60,
+    180,
+    360,
+    1440,
+]
+
+
+def mag_rank(m: str) -> int:
+    m = (m or "LOW").upper()
+
+    return (
+        MAGNITUDES.index(m)
+        if m in MAGNITUDES
+        else 0
+    )
+
+
+def _snap_horizon(h: int) -> int:
+    return min(
+        HORIZONS,
+        key=lambda x: abs(x - h),
+    )
+
+
+def stage1_consensus(
+    results: List[ModelResult],
+    remove_votes: int,
+) -> Dict[str, Any]:
+
+    votes = {
+        r.spec.name:
+        (
+            r.data.get(
+                "decision",
+                "KEEP",
+            )
+            or "KEEP"
+        ).upper()
+
+        for r in results
+
+        if r.ok and r.data
+    }
+
+    removes = sum(
+        1
+        for value in votes.values()
+        if value == "REMOVE"
+    )
+
+    decision = (
+        "REMOVE"
+        if (
+            removes >= remove_votes
+            or (
+                votes
+                and removes == len(votes)
+            )
+        )
+        else "KEEP"
+    )
+
+    return {
+        "decision": decision,
+        "votes": votes,
+        "remove_count": removes,
+        "responding": len(votes),
+    }
+
+
+def stage2_consensus(
+    results: List[ModelResult],
+    min_yes: int = 3,
+) -> Dict[str, Any]:
+    """
+    Stage 2 جدید فقط importance را تجمیع می‌کند.
+
+    min_yes برای compatibility با نسخه قبلی
+    در signature نگه داشته شده ولی دیگر استفاده نمی‌شود.
+    """
+
+    votes: Dict[str, float] = {}
+    importances: List[float] = []
+
+    for result in results:
+
+        if not (
+            result.ok
+            and result.data
+        ):
+            continue
+
+        raw_importance = result.data.get(
+            "importance",
+            0.0,
+        )
+
+        importance = max(
+            1.0,
+            min(
+                10.0,
+                as_float(
+                    raw_importance,
+                    5.0,
+                ),
+            ),
+        )
+
+        votes[result.spec.name] = round(
+            importance,
+            2,
+        )
+
+        importances.append(
+            importance
+        )
+
+    average_importance = (
+        mean(importances)
+        if importances
+        else 0.0
+    )
+
+    return {
+        "importance": round(
+            average_importance,
+            2,
+        ),
+        "votes": votes,
+        "responding": len(votes),
+    }
+
+
+def stage3_consensus(
+    results: List[ModelResult],
+) -> Dict[str, Any]:
+
+    per_asset: Dict[str, List[dict]] = {}
+    responding = 0
+
+    for result in results:
+
+        if not (
+            result.ok
+            and result.data
+        ):
+            continue
+
+        responding += 1
+
+        for asset in (
+            result.data.get(
+                "assets",
+                [],
+            )
+            or []
+        ):
+
+            if (
+                not isinstance(
+                    asset,
+                    dict,
+                )
+                or not asset.get("asset")
+            ):
+                continue
+
+            ticker = (
+                str(asset["asset"])
+                .upper()
+                .strip()
+                .replace("$", "")
+            )
+
+            per_asset.setdefault(
+                ticker,
+                [],
+            ).append(
+                {
+                    "model": result.spec.name,
+                    "relation": (
+                        asset.get(
+                            "relation",
+                        )
+                        or "INDIRECT"
+                    ).upper(),
+                    "confidence": max(
+                        0.0,
+                        min(
+                            1.0,
+                            as_float(
+                                asset.get(
+                                    "confidence"
+                                ),
+                                0.5,
+                            ),
+                        ),
+                    ),
+                    "evidence": asset.get(
+                        "evidence",
+                        "",
+                    ),
+                }
+            )
+
+    assets = []
+
+    for ticker, votes in per_asset.items():
+
+        support = len(votes)
+
+        avg_confidence = mean(
+            v["confidence"]
+            for v in votes
+        )
+
+        if (
+            support < 2
+            and not (
+                responding <= 2
+                and avg_confidence >= 0.8
+            )
+        ):
+            continue
+
+        relation = Counter(
+            v["relation"]
+            for v in votes
+        ).most_common(1)[0][0]
+
+        assets.append(
+            {
+                "asset": ticker,
+                "relation": relation,
+                "support": support,
+                "responding": responding,
+                "confidence": round(
+                    avg_confidence
+                    * (
+                        support
+                        / max(
+                            responding,
+                            1,
+                        )
+                    ),
+                    3,
+                ),
+                "evidence": max(
+                    votes,
+                    key=lambda x:
+                    x["confidence"],
+                )["evidence"],
+            }
+        )
+
+    assets.sort(
+        key=lambda x: (
+            x["relation"] != "DIRECT",
+            -x["confidence"],
+        )
+    )
+
+    return {
+        "assets": assets[:6],
+        "responding": responding,
+    }
+
+
+def _norm_asset_vote(
+    asset: dict,
+    model: str,
+) -> dict:
+
+    move = (
+        asset.get(
+            "expected_move_pct"
+        )
+        or {}
+    )
+
+    if isinstance(
+        move,
+        (int, float, str),
+    ):
+        move = {
+            "min": move,
+            "max": move,
+        }
+
+    direction = (
+        asset.get("direction")
+        or "NEUTRAL"
+    ).upper()
+
+    return {
+        "model": model,
+
+        "direction":
+            direction
+            if direction in DIRECTIONS
+            else "NEUTRAL",
+
+        "magnitude":
+            (
+                asset.get(
+                    "magnitude"
+                )
+                or "LOW"
+            ).upper(),
+
+        "min": as_float(
+            move.get("min"),
+            0.0,
+        ),
+
+        "max": as_float(
+            move.get("max"),
+            0.0,
+        ),
+
+        "confidence": max(
+            0.0,
+            min(
+                1.0,
+                as_float(
+                    asset.get(
+                        "confidence"
+                    ),
+                    0.5,
+                ),
+            ),
+        ),
+
+        "horizon":
+            _snap_horizon(
+                as_int(
+                    asset.get(
+                        "horizon_minutes"
+                    ),
+                    180,
+                )
+            ),
+
+        "causality":
+            (
+                asset.get(
+                    "causality"
+                )
+                or "DIRECT"
+            ).upper(),
+
+        "mechanism":
+            asset.get(
+                "mechanism",
+                "",
+            ),
+
+        "risks":
+            asset.get(
+                "risks",
+                "",
+            ),
+    }
+
+
+def impact_consensus(
+    results: List[ModelResult],
+    allowed_assets: List[str] = None,
+) -> Dict[str, Any]:
+    """
+    تجمیع تحلیل per-asset.
+
+    برای Heavy/Final اگر allowed_assets خالی باشد
+    همه assetهایی که مدل برگرداند پذیرفته می‌شوند.
+    """
+
+    per_asset: Dict[
+        str,
+        List[dict],
+    ] = {}
+
+    responding = 0
+
+    for result in results:
+
+        if not (
+            result.ok
+            and result.data
+        ):
+            continue
+
+        responding += 1
+
+        for asset in (
+            result.data.get(
+                "assets",
+                [],
+            )
+            or []
+        ):
+
+            if (
+                not isinstance(
+                    asset,
+                    dict,
+                )
+                or not asset.get("asset")
+            ):
+                continue
+
+            ticker = (
+                str(
+                    asset["asset"]
+                )
+                .upper()
+                .strip()
+            )
+
+            if (
+                allowed_assets
+                and ticker
+                not in allowed_assets
+            ):
+                continue
+
+            per_asset.setdefault(
+                ticker,
+                [],
+            ).append(
+                _norm_asset_vote(
+                    asset,
+                    result.spec.name,
+                )
+            )
+
+    output = {}
+
+    for ticker, votes in per_asset.items():
+
+        if not votes:
+            continue
+
+        direction_counts = Counter(
+            vote["direction"]
+            for vote in votes
+        )
+
+        direction, top = (
+            direction_counts
+            .most_common(1)[0]
+        )
+
+        agreement = (
+            top / len(votes)
+        )
+
+        if (
+            agreement < 0.5
+            and len(direction_counts) > 1
+        ):
+            direction = "MIXED"
+
+        magnitude_values = sorted(
+            mag_rank(
+                vote["magnitude"]
+            )
+            for vote in votes
+        )
+
+        magnitude = MAGNITUDES[
+            magnitude_values[
+                len(magnitude_values)
+                // 2
+            ]
+        ]
+
+        best = max(
+            votes,
+            key=lambda vote:
+            vote["confidence"],
+        )
+
+        output[ticker] = {
+            "asset": ticker,
+            "direction": direction,
+            "magnitude": magnitude,
+
+            "expected_min_pct": round(
+                mean(
+                    vote["min"]
+                    for vote in votes
+                ),
+                2,
+            ),
+
+            "expected_max_pct": round(
+                mean(
+                    vote["max"]
+                    for vote in votes
+                ),
+                2,
+            ),
+
+            "confidence": round(
+                mean(
+                    vote["confidence"]
+                    for vote in votes
+                )
+                * agreement,
+                3,
+            ),
+
+            "agreement": round(
+                agreement,
+                2,
+            ),
+
+            "horizon_minutes": int(
+                median(
+                    vote["horizon"]
+                    for vote in votes
+                )
+            ),
+
+            "causality":
+                Counter(
+                    vote["causality"]
+                    for vote in votes
+                ).most_common(1)[0][0],
+
+            "mechanism":
+                best["mechanism"],
+
+            "risks":
+                best["risks"],
+
+            "votes": [
+                {
+                    "model":
+                        vote["model"],
+
+                    "direction":
+                        vote["direction"],
+
+                    "magnitude":
+                        vote["magnitude"],
+
+                    "confidence":
+                        vote["confidence"],
+
+                    "range": [
+                        vote["min"],
+                        vote["max"],
+                    ],
+                }
+
+                for vote in votes
+            ],
+        }
+
+    return {
+        "assets": output,
+        "responding": responding,
+    }
+
+
+def max_magnitude(
+    assets: Dict[str, dict],
+) -> str:
+
+    return MAGNITUDES[
+        max(
+            (
+                mag_rank(
+                    asset["magnitude"]
+                )
+                for asset
+                in assets.values()
+            ),
+            default=0,
+        )
+    ]
+
+
+def min_agreement(
+    assets: Dict[str, dict],
+) -> float:
+
+    return min(
+        (
+            asset.get(
+                "agreement",
+                1.0,
+            )
+            for asset
+            in assets.values()
+        ),
+        default=1.0,
+    )
+
+
+
+====================================================================================================
+FILE: orchestrator.py
+PATH: ./app/pipeline/orchestrator.py
+====================================================================================================
+
+import json
+import logging
+from typing import Dict, List, Optional
+
+from ..config import Settings
+from ..db.repository import Database
+from ..feedback.prices import PriceClient
+from ..providers.router import LLMRouter, ModelResult
+from ..sources.base import RawNews
+from ..telegram.formatter import format_alert
+from ..utils.text import truncate
+from .consensus import mag_rank, max_magnitude
+from .prompts import article_block
+from .stage0_dedup import Stage0
+from .stage1_relevance import Stage1
+from .stage2_market import Stage2
+from .stage_heavy import HeavyAnalysis
+
+log = logging.getLogger(__name__)
+
+
+class Pipeline:
+
+    def __init__(
+        self,
+        settings: Settings,
+        db: Database,
+        router: LLMRouter,
+        bot,
+        prices: PriceClient,
+    ):
+        self.s = settings
+        self.db = db
+        self.router = router
+        self.bot = bot
+        self.prices = prices
+
+        self.stage0 = Stage0(
+            settings,
+            db,
+            router,
+        )
+
+        self.stage1 = Stage1(
+            settings,
+            router,
+        )
+
+        self.stage2 = Stage2(
+            settings,
+            router,
+        )
+
+        self.heavy = HeavyAnalysis(
+            settings,
+            router,
+        )
+
+    # ------------------------------------------------------------
+    # helpers
+    # ------------------------------------------------------------
+
+    def _save_votes(
+        self,
+        news_id: int,
+        event_id: Optional[int],
+        stage: str,
+        results: List[ModelResult],
+    ) -> None:
+
+        self.db.add_votes(
+            [
+                {
+                    "news_id":
+                        news_id,
+
+                    "event_id":
+                        event_id,
+
+                    "stage":
+                        stage,
+
+                    "model_name":
+                        result.spec.name,
+
+                    "ok":
+                        result.ok,
+
+                    "output":
+                        (
+                            result.data
+                            if result.ok
+                            else None
+                        ),
+
+                    "error":
+                        result.error,
+
+                    "latency_ms":
+                        result.latency_ms,
+                }
+
+                for result in results
+            ]
+        )
+
+    def _drop(
+        self,
+        news_id: int,
+        stage: str,
+    ) -> None:
+
+        self.db.update_news(
+            news_id,
+            pipeline_status="dropped",
+            dropped_at_stage=stage,
+        )
+
+    async def _market_context(
+        self,
+        assets: List[str],
+    ) -> str:
+
+        lines = []
+
+        for asset in dict.fromkeys(
+            ["BTC"] + assets
+        ):
+
+            snap = await self.prices.snapshot(
+                asset
+            )
+
+            if snap:
+
+                lines.append(
+                    f"{asset}: "
+                    f"price={snap['price']:.4g} "
+                    f"24h_change={snap['change_24h']:+.2f}% "
+                    f"24h_volume_usd="
+                    f"{snap['volume_usd']:.3g}"
+                )
+
+        return (
+            "\n".join(lines)
+            or "unavailable"
+        )
+
+    async def _store_predictions(
+        self,
+        analysis_id: int,
+        event_id: int,
+        news_id: int,
+        event_type: str,
+        layer: str,
+        assets: Dict[str, dict],
+    ) -> None:
+
+        for asset, data in assets.items():
+
+            entry = await self.prices.price(
+                asset
+            )
+
+            self.db.create_prediction(
+                analysis_id=analysis_id,
+                event_id=event_id,
+                news_id=news_id,
+                asset=asset,
+                event_type=event_type,
+                layer=layer,
+                direction=data["direction"],
+                magnitude=data["magnitude"],
+                expected_min_pct=
+                    data["expected_min_pct"],
+                expected_max_pct=
+                    data["expected_max_pct"],
+                confidence=
+                    data["confidence"],
+                horizon_minutes=
+                    data["horizon_minutes"],
+                entry_price=entry,
+                status=(
+                    "OPEN"
+                    if entry
+                    else "NO_PRICE"
+                ),
+            )
+
+    # ------------------------------------------------------------
+    # main
+    # ------------------------------------------------------------
+
+    async def process(
+        self,
+        raw: RawNews,
+    ) -> None:
+
+        # ========================================================
+        # STAGE 0
+        # ========================================================
+
+        s0 = await self.stage0.run(
+            raw
+        )
+
+        if (
+            s0.decision == "DUPLICATE"
+            or s0.event is None
+        ):
+            return
+
+        news_id = s0.news_id
+        event = s0.event
+
+        article = article_block(
+            raw.title,
+            truncate(
+                raw.content,
+                3000,
+            ),
+            raw.source,
+            (
+                raw.published_at.isoformat()
+                if raw.published_at
+                else "unknown"
+            ),
+        )
+
+        if s0.decision == "UPDATE":
+
+            article += (
+                "\n\nNOTE: This is an UPDATE "
+                "to a tracked event. "
+                "Changed fields: "
+                + json.dumps(
+                    s0.changes,
+                    ensure_ascii=False,
+                    default=str,
+                )[:800]
+            )
+
+        facts_block = json.dumps(
+            s0.facts,
+            ensure_ascii=False,
+            default=str,
+        )[:2000]
+
+        # ========================================================
+        # STAGE 1 — RELEVANCE
+        # ========================================================
+
+        s1, r1 = await self.stage1.run(
+            article
+        )
+
+        self._save_votes(
+            news_id,
+            event.id,
+            "stage1",
+            r1,
+        )
+
+        if s1["decision"] == "REMOVE":
+
+            self._drop(
+                news_id,
+                "stage1",
+            )
+
+            log.info(
+                "Stage1 REMOVE "
+                "(%d/%d) %s",
+                s1["remove_count"],
+                s1["responding"],
+                raw.title[:60],
+            )
+
+            return
+
+        # ========================================================
+        # STAGE 2 — IMPORTANCE
+        # ========================================================
+
+        s2, r2 = await self.stage2.run(
+            article,
+            facts_block,
+        )
+
+        self._save_votes(
+            news_id,
+            event.id,
+            "stage2",
+            r2,
+        )
+
+        importance = float(
+            s2.get(
+                "importance",
+                0.0,
+            )
+        )
+
+        self.db.set_event_importance(
+            event.id,
+            importance,
+        )
+
+        log.info(
+            "Stage2 importance=%.2f "
+            "threshold=%.2f "
+            "event#%d",
+            importance,
+            self.s.heavy_min_importance,
+            event.id,
+        )
+
+        # ========================================================
+        # IMPORTANCE GATE
+        # ========================================================
+
+        if (
+            importance
+            < self.s.heavy_min_importance
+        ):
+
+            self._drop(
+                news_id,
+                "stage2",
+            )
+
+            log.info(
+                "Stage2 STOP "
+                "event#%d "
+                "(importance=%.2f)",
+                event.id,
+                importance,
+            )
+
+            return
+
+        # ========================================================
+        # HEAVY ANALYSIS
+        #
+        # جایگزین:
+        # Stage 3
+        # Stage 4
+        # Stage 5
+        # ========================================================
+
+        log.info(
+            "Heavy Analysis triggered "
+            "for event#%d "
+            "(importance=%.2f)",
+            event.id,
+            importance,
+        )
+
+        # Event را دوباره می‌گیریم تا آخرین state را داشته باشیم.
+        event = self.db.get_event(
+            event.id
+        )
+
+        if event is None:
+
+            log.error(
+                "Event #%d disappeared "
+                "before Heavy Analysis",
+                s0.event.id,
+            )
+
+            self._drop(
+                news_id,
+                "heavy",
+            )
+
+            return
+
+        event_dump = {
+            "id":
+                event.id,
+
+            "type":
+                event.event_type,
+
+            "entity":
+                event.entity,
+
+            "assets":
+                event.assets,
+
+            "action":
+                event.action,
+
+            "target":
+                event.target,
+
+            "status":
+                event.status,
+
+            "state":
+                event.state,
+
+            "key_claims":
+                event.key_claims,
+
+            "article_count":
+                event.article_count,
+
+            "sources":
+                event.sources,
+
+            "first_seen":
+                event.created_at,
+        }
+
+        history = [
+            {
+                "at":
+                    update.created_at,
+
+                "changes":
+                    update.changes,
+            }
+
+            for update
+            in self.db.event_updates(
+                event.id
+            )
+        ]
+
+        # در این معماری هنوز asset analysis
+        # انجام نشده، بنابراین market context
+        # را با BTC به عنوان anchor می‌گیریم.
+        market_ctx = await self._market_context(
+            []
+        )
+
+        # Related events می‌توانند با assetهای
+        # خود Event پیدا شوند.
+        related = self.db.related_events(
+            event.event_type,
+            event.assets or [],
+            event.id,
+        )
+
+        heavy_context = (
+            HeavyAnalysis.build_context(
+                article=article,
+                event_dump=event_dump,
+                history=history,
+                related=related,
+                market_ctx=market_ctx,
+                stage2=s2,
+            )
+        )
+
+        heavy, rh = await self.heavy.run(
+            heavy_context
+        )
+
+        self._save_votes(
+            news_id,
+            event.id,
+            "heavy",
+            rh,
+        )
+
+        # ========================================================
+        # HEAVY FAILED
+        # ========================================================
+
+        if (
+            heavy.get(
+                "fallback_exhausted",
+                False,
+            )
+            or not heavy.get(
+                "assets"
+            )
+        ):
+
+            self._drop(
+                news_id,
+                "heavy",
+            )
+
+            log.warning(
+                "Heavy Analysis failed "
+                "for event#%d",
+                event.id,
+            )
+
+            return
+
+        # ========================================================
+        # SAVE ANALYSIS
+        # ========================================================
+
+        analysis = self.db.create_analysis(
+            event_id=event.id,
+            news_id=news_id,
+
+            stage1=s1,
+            stage2=s2,
+
+            # Stage 3/4/5 دیگر اجرا نمی‌شوند.
+            stage3=None,
+            stage4=None,
+            stage5=None,
+
+            # خروجی اصلی اکنون Heavy است.
+            final=heavy,
+            final_layer="heavy",
+
+            is_critical=bool(
+                heavy.get(
+                    "is_critical",
+                    False,
+                )
+            ),
+        )
+
+        self.db.update_news(
+            news_id,
+            pipeline_status="heavy",
+        )
+
+        # ========================================================
+        # PREDICTIONS
+        # ========================================================
+
+        await self._store_predictions(
+            analysis.id,
+            event.id,
+            news_id,
+            event.event_type,
+            "heavy",
+            heavy["assets"],
+        )
+
+        # ========================================================
+        # ALERT
+        # ========================================================
+
+        top_mag = max_magnitude(
+            heavy["assets"]
+        )
+
+        if (
+            mag_rank(top_mag)
+            >= mag_rank(
+                self.s.alert_min_magnitude
+            )
+        ):
+
+            text = format_alert(
+                raw,
+                event,
+                s0.decision,
+                "heavy",
+                heavy,
+                None,
+                heavy,
+                s2,
+            )
+
+            await self.bot.send_alert(
+                text
+            )
+
+            self.db.update_analysis(
+                analysis.id,
+                alerted=True,
+            )
+
+        # ========================================================
+        # DONE
+        # ========================================================
+
+        self.db.update_news(
+            news_id,
+            pipeline_status="done",
+        )
+
+        log.info(
+            "DONE event#%d "
+            "layer=heavy "
+            "mag=%s "
+            "assets=%s",
+            event.id,
+            top_mag,
+            list(
+                heavy["assets"]
+            ),
+        )
+
+
+
+====================================================================================================
+FILE: stage1_relevance.py
+PATH: ./app/pipeline/stage1_relevance.py
+====================================================================================================
+
+from typing import Dict, List, Tuple
+
+from ..config import Settings
+from ..providers.router import LLMRouter, ModelResult
+from .consensus import stage1_consensus
+from .prompts import STAGE1_SYSTEM
+
+
+class Stage1:
+    def __init__(self, settings: Settings, router: LLMRouter):
+        self.s, self.router = settings, router
+
+    async def run(self, article: str) -> Tuple[Dict, List[ModelResult]]:
+        results = await self.router.ask_many_json(self.s.stage_models, STAGE1_SYSTEM, article, max_tokens=1000)
+        return stage1_consensus(results, self.s.stage1_remove_votes), results
+
+
+
+====================================================================================================
+FILE: prompts.py
+PATH: ./app/pipeline/prompts.py
+====================================================================================================
+
+EVENT_TYPES = (
+    "ETF_FLOWS,ETF_APPROVAL,REGULATION,LEGAL_ACTION,"
+    "EXCHANGE_HACK,EXCHANGE_LISTING,PROTOCOL_UPGRADE,"
+    "MACRO,PARTNERSHIP,INSTITUTIONAL_ADOPTION,"
+    "WHALE_MOVEMENT,LIQUIDATION,STABLECOIN,MINING,"
+    "TOKEN_UNLOCK,FUNDING,SECURITY_INCIDENT,OTHER"
+)
+
+
+FACT_EXTRACTION_SYSTEM = f"""
+You are a financial information extraction engine for crypto news.
+
+Extract a structured EVENT STATE from the article.
+
+Return ONLY valid JSON, no prose.
+
+Schema:
+{{
+  "event_type": one of [{EVENT_TYPES}],
+  "entity": "main actor (company/regulator/protocol/person)",
+  "assets": ["BTC","ETH",...],
+  "action": "short_snake_case_verb_phrase",
+  "target": "object of the action or empty string",
+  "status": "REPORTED|RUMORED|CONFIRMED|DENIED|COMPLETED|PENDING|DELAYED",
+  "state": {{
+    "decision": string|null,
+    "date": string|null,
+    "amount_usd": number|null,
+    "price": number|null,
+    "percentage": number|null,
+    "count": number|null,
+    "location": string|null,
+    "time_reference": string|null
+  }},
+  "key_claims": ["max 5 short factual claims"],
+  "summary": "one sentence"
+}}
+
+Numbers must be plain numbers.
+Example: 742000000, not "$742M".
+"""
+
+
+STAGE1_SYSTEM = """
+You are a strict relevance filter for a crypto-market intelligence system.
+
+Question:
+
+Is this article relevant to cryptocurrency / digital assets /
+blockchain markets, regulation, infrastructure, macro factors that
+traders track, or crypto companies?
+
+Generic tech, sports, entertainment, lifestyle, promotions,
+price-prediction clickbait and sponsored content are NOT relevant.
+
+Return ONLY JSON:
+
+{
+  "decision":"KEEP"|"REMOVE",
+  "reason":"short"
+}
+"""
+
+
+STAGE2_SYSTEM = """
+You are the triage and importance-ranking analyst for a
+crypto market intelligence system.
+
+The article has already passed the basic relevance filter.
+
+Your ONLY job is to determine how valuable this event is
+for deeper crypto-market analysis.
+
+DO NOT predict price direction.
+
+DO NOT perform detailed asset analysis.
+
+DO NOT perform the final market analysis.
+
+Score the event from 1 to 10.
+
+1-3:
+Low-value, routine, promotional, minor, or unlikely to matter.
+
+4-6:
+Potentially relevant but limited market significance.
+
+7-8:
+Clearly important and deserves deeper market analysis.
+
+9:
+Very important market-moving event.
+
+10:
+Exceptional or systemic event with potentially major
+market-wide consequences.
+
+Consider:
+
+- regulatory significance
+- exchange/security risk
+- ETF developments
+- institutional adoption
+- major protocol events
+- liquidity implications
+- systemic risk
+- macro significance
+- novelty
+- likely trader attention
+- likely market sensitivity
+
+Return ONLY valid JSON:
+
+{
+  "importance": 1-10,
+  "reason": "short explanation"
+}
+"""
+
+
+STAGE3_SYSTEM = """
+You are a crypto analyst identifying WHICH assets are affected by an event.
+
+Rules:
+Use uppercase tickers:
+BTC, ETH, SOL, XRP, DOGE, BNB, ADA, AVAX, LINK, TON, ...
+
+relation =
+DIRECT
+or
+INDIRECT
+
+DIRECT:
+The event directly concerns the asset or its ecosystem.
+
+INDIRECT:
+The event affects the asset through spillover, sector sentiment,
+macro effects, regulation, liquidity, or broader crypto sentiment.
+
+Include at most 6 assets.
+
+Include BTC as INDIRECT for broad macro/regulatory events.
+
+Return ONLY JSON:
+
+{
+  "assets":[
+    {
+      "asset":"BTC",
+      "relation":"DIRECT|INDIRECT",
+      "confidence":0.0-1.0,
+      "evidence":"short"
+    }
+  ]
+}
+"""
+
+
+STAGE4_SYSTEM = """
+You are a quantitative crypto event analyst.
+
+For EACH listed asset, estimate the market impact.
+
+Be calibrated:
+most news moves majors < 2%.
+
+Use EXTREME only for major exchange hacks,
+major ETF decisions, systemic regulation,
+or major macro shocks.
+
+Return ONLY JSON:
+
+{
+  "assets":[
+    {
+      "asset":"BTC",
+      "direction":"BULLISH|BEARISH|NEUTRAL|MIXED",
+      "magnitude":"LOW|MEDIUM|HIGH|EXTREME",
+
+      "expected_move_pct":{
+        "min":-1.0,
+        "max":2.5
+      },
+
+      "confidence":0.0-1.0,
+
+      "horizon_minutes":
+        15|60|180|360|1440,
+
+      "causality":
+        "DIRECT|INDIRECT|MACRO|LIQUIDITY|"
+        "SENTIMENT|REGULATORY|FUNDAMENTAL",
+
+      "mechanism":"why, 1-2 sentences",
+
+      "risks":"what could offset it, 1 sentence"
+    }
+  ]
+}
+"""
+
+
+STAGE5_SYSTEM = """
+You are a senior crypto market strategist performing
+a DEEP CROSS-CHECK of an event analysis.
+
+You receive:
+
+- the news
+- event state and history
+- related historical events
+- realized outcomes
+- current market context
+- cheaper model analysis
+
+Tasks:
+
+1. Verify facts are consistent.
+2. Check whether the information is genuinely new,
+   incremental, already priced, or stale.
+3. Re-estimate per-asset impact.
+4. Use historical outcomes for calibration.
+5. Decide whether the event is CRITICAL.
+
+Return ONLY JSON:
+
+{
+  "is_critical":true|false,
+
+  "novelty":
+    "NEW|INCREMENTAL|ALREADY_PRICED|STALE",
+
+  "assets":[
+    {
+      "asset":"BTC",
+      "direction":"BULLISH|BEARISH|NEUTRAL|MIXED",
+      "magnitude":"LOW|MEDIUM|HIGH|EXTREME",
+
+      "expected_move_pct":{
+        "min":0,
+        "max":0
+      },
+
+      "confidence":0.0-1.0,
+      "horizon_minutes":180,
+      "causality":"...",
+      "mechanism":"...",
+      "risks":"..."
+    }
+  ],
+
+  "cross_check_notes":
+    "2-4 sentences",
+
+  "key_risks":[
+    "..."
+  ]
+}
+"""
+
+
+# ------------------------------------------------------------
+# NEW HEAVY ANALYSIS PROMPT
+# ------------------------------------------------------------
+
+HEAVY_SYSTEM = """
+You are the HEAVY ANALYSIS engine of a crypto market
+intelligence system.
+
+The event has already passed:
+
+1. Stage 0 event/dedup processing
+2. Stage 1 relevance filtering
+3. Stage 2 importance triage
+
+This means the event deserves deep analysis.
+
+Perform ALL of the following in one pass.
+
+1. Identify materially affected crypto assets.
+
+2. For every affected asset determine:
+   - direct or indirect relation
+   - bullish / bearish / neutral / mixed
+   - magnitude
+   - expected percentage move range
+   - confidence
+   - appropriate horizon
+   - causality
+   - mechanism
+   - risks
+
+3. Check whether the news is:
+   - genuinely new
+   - incremental
+   - already priced
+   - stale
+
+4. Inspect event history and related historical events.
+
+5. Use realized historical outcomes when available.
+
+6. Determine whether the event is critical.
+
+7. Be conservative and calibrated.
+
+8. Do NOT invent facts.
+
+9. Separate facts from inference.
+
+Return ONLY valid JSON.
+
+Schema:
+
+{
+  "is_critical": true|false,
+
+  "novelty":
+    "NEW|INCREMENTAL|ALREADY_PRICED|STALE",
+
+  "verdict_summary":
+    "2-3 concise sentences for a trader",
+
+  "assets":[
+    {
+      "asset":"BTC",
+
+      "relation":
+        "DIRECT|INDIRECT",
+
+      "direction":
+        "BULLISH|BEARISH|NEUTRAL|MIXED",
+
+      "magnitude":
+        "LOW|MEDIUM|HIGH|EXTREME",
+
+      "expected_move_pct":{
+        "min":-1.0,
+        "max":3.0
+      },
+
+      "confidence":0.0-1.0,
+
+      "horizon_minutes":
+        15|60|180|360|1440,
+
+      "causality":
+        "DIRECT|INDIRECT|MACRO|LIQUIDITY|"
+        "SENTIMENT|REGULATORY|FUNDAMENTAL",
+
+      "mechanism":
+        "1-3 sentences",
+
+      "risks":
+        "1-2 sentences"
+    }
+  ],
+
+  "cross_check_notes":
+    "2-5 sentences",
+
+  "key_risks":[
+    "..."
+  ],
+
+  "disagreements_with_pipeline":
+    "what differs from earlier pipeline reasoning, or none"
+}
+"""
+
+
+FINAL_SYSTEM = """
+You are the FINAL independent reviewer in a multi-model
+crypto event intelligence system.
+
+You receive the entire available analysis:
+original news, event history and state,
+historical analogues with outcomes,
+market context,
+importance assessment,
+and heavy analysis.
+
+Re-analyze INDEPENDENTLY and critically.
+
+Do not simply agree with earlier analysis.
+
+Correct it when warranted.
+
+Be calibrated and specific.
+
+Return ONLY JSON:
+
+{
+  "verdict_summary":
+    "2-3 sentences for a trader",
+
+  "assets":[
+    {
+      "asset":"BTC",
+      "direction":
+        "BULLISH|BEARISH|NEUTRAL|MIXED",
+
+      "magnitude":
+        "LOW|MEDIUM|HIGH|EXTREME",
+
+      "expected_move_pct":{
+        "min":0,
+        "max":0
+      },
+
+      "confidence":0.0-1.0,
+
+      "horizon_minutes":180,
+
+      "causality":"...",
+
+      "mechanism":"...",
+
+      "risks":"..."
+    }
+  ],
+
+  "key_risks":[
+    "..."
+  ],
+
+  "disagreements_with_pipeline":
+    "where and why you differ (or 'none')"
+}
+"""
+
+
+def article_block(
+    title: str,
+    content: str,
+    source: str,
+    published: str,
+) -> str:
+
+    return (
+        f"SOURCE: {source}\n"
+        f"PUBLISHED: {published}\n"
+        f"TITLE: {title}\n\n"
+        f"CONTENT:\n{content}"
+    )
+
+
+
+====================================================================================================
+FILE: __init__.py
+PATH: ./app/pipeline/__init__.py
+====================================================================================================
+
+
+
+
+====================================================================================================
+FILE: stage_heavy.py
+PATH: ./app/pipeline/stage_heavy.py
+====================================================================================================
+
+import json
+import logging
+from typing import Dict, List, Tuple
+
+from ..config import Settings
+from ..providers.router import LLMRouter, ModelResult
+from .consensus import impact_consensus
+from .prompts import HEAVY_SYSTEM
+
+log = logging.getLogger(__name__)
+
+
+class HeavyAnalysis:
+
+    def __init__(
+        self,
+        settings: Settings,
+        router: LLMRouter,
+    ):
+        self.s = settings
+        self.router = router
+
+    @staticmethod
+    def build_context(
+        article: str,
+        event_dump: Dict,
+        history: List[Dict],
+        related: List[Dict],
+        market_ctx: str,
+        stage2: Dict,
+    ) -> str:
+
+        return (
+            "=== ORIGINAL NEWS ===\n"
+            f"{article}\n\n"
+
+            "=== CURRENT EVENT STATE ===\n"
+            f"{json.dumps(event_dump, ensure_ascii=False, default=str)}\n\n"
+
+            "=== EVENT UPDATE HISTORY ===\n"
+            f"{json.dumps(history, ensure_ascii=False, default=str)}\n\n"
+
+            "=== RELATED HISTORICAL EVENTS "
+            "WITH REALIZED OUTCOMES ===\n"
+            f"{json.dumps(related, ensure_ascii=False, default=str)}\n\n"
+
+            "=== CURRENT MARKET CONTEXT ===\n"
+            f"{market_ctx}\n\n"
+
+            "=== STAGE 2 IMPORTANCE ===\n"
+            f"{json.dumps(stage2, ensure_ascii=False)}\n\n"
+
+            "Perform the complete heavy analysis."
+        )
+
+    async def run(
+        self,
+        context: str,
+    ) -> Tuple[
+        Dict,
+        List[ModelResult],
+    ]:
+
+        specs = [
+            spec
+            for spec in self.s.final_models
+            if self.router.has(
+                spec.provider
+            )
+        ]
+
+        if not specs:
+
+            log.error(
+                "Heavy Analysis unavailable: "
+                "no configured models"
+            )
+
+            return (
+                {
+                    "assets": {},
+                    "verdict_summary": "",
+                    "key_risks": [],
+                    "models_ok": [],
+                    "models_failed": [],
+                    "winner": None,
+                    "fallback_exhausted": True,
+                    "is_critical": False,
+                },
+                [],
+            )
+
+        log.info(
+            "HEAVY fallback chain: %s",
+            " -> ".join(
+                spec.name
+                for spec in specs
+            ),
+        )
+
+        # Sequential failover:
+        #
+        # Kimi
+        #   ↓ fail
+        # DeepSeek
+        #   ↓ fail
+        # Nemotron
+        #   ↓ fail
+        # GPT-OSS
+        #   ↓ fail
+        # Gemma
+
+        results = await self.router.ask_final_sequential(
+            specs,
+            HEAVY_SYSTEM,
+            context,
+            temperature=0.2,
+            max_tokens=2200,
+        )
+
+        successful = [
+            item
+            for item in results
+            if item.ok and item.data
+        ]
+
+        failed = [
+            item
+            for item in results
+            if not item.ok
+        ]
+
+        if not successful:
+
+            log.error(
+                "HEAVY fallback exhausted: "
+                "all %d models failed",
+                len(results),
+            )
+
+            return (
+                {
+                    "assets": {},
+                    "verdict_summary": "",
+                    "key_risks": [],
+                    "models_ok": [],
+                    "models_failed": [
+                        item.spec.name
+                        for item in failed
+                    ],
+                    "winner": None,
+                    "fallback_exhausted": True,
+                    "is_critical": False,
+                },
+                results,
+            )
+
+        winner = successful[0]
+
+        data = winner.data or {}
+
+        log.info(
+            "HEAVY winner: %s",
+            winner.spec.name,
+        )
+
+        # اولین مدل موفق خروجی Heavy را تعیین می‌کند.
+        consensus = impact_consensus(
+            [winner],
+            allowed_assets=None,
+        )
+
+        risks = data.get(
+            "key_risks",
+            [],
+        ) or []
+
+        if not isinstance(
+            risks,
+            list,
+        ):
+            risks = [str(risks)]
+
+        consensus["verdict_summary"] = str(
+            data.get(
+                "verdict_summary",
+                "",
+            )
+        )[:1500]
+
+        consensus["key_risks"] = [
+            str(risk)
+            for risk in risks[:6]
+        ]
+
+        consensus["models_ok"] = [
+            winner.spec.name
+        ]
+
+        consensus["models_failed"] = [
+            item.spec.name
+            for item in failed
+        ]
+
+        consensus["winner"] = (
+            winner.spec.name
+        )
+
+        consensus["fallback_exhausted"] = False
+
+        consensus["is_critical"] = bool(
+            data.get(
+                "is_critical",
+                False,
+            )
+        )
+
+        consensus["novelty"] = data.get(
+            "novelty"
+        )
+
+        consensus["cross_check_notes"] = str(
+            data.get(
+                "cross_check_notes",
+                "",
+            )
+        )[:1200]
+
+        consensus["disagreements"] = [
+            {
+                "model":
+                    winner.spec.name,
+
+                "note": str(
+                    data.get(
+                        "disagreements_with_pipeline",
+                        "none",
+                    )
+                ),
+            }
+        ]
+
+        return consensus, results
+
+
+
+====================================================================================================
+FILE: stage4_impact.py
+PATH: ./app/pipeline/stage4_impact.py
+====================================================================================================
+
+from typing import Dict, List, Tuple
+
+from ..config import Settings
+from ..providers.router import LLMRouter, ModelResult
+from .consensus import impact_consensus
+from .prompts import STAGE4_SYSTEM
+
+
+class Stage4:
+    def __init__(self, settings: Settings, router: LLMRouter):
+        self.s, self.router = settings, router
+
+    async def run(self, article: str, facts_block: str, assets: List[dict], market_ctx: str
+                  ) -> Tuple[Dict, List[ModelResult]]:
+        asset_lines = "\n".join(f"- {a['asset']} ({a['relation']}, conf {a['confidence']:.2f}): {a['evidence']}"
+                                for a in assets)
+        user = (f"{article}\n\nEXTRACTED EVENT STATE:\n{facts_block}\n\nAFFECTED ASSETS:\n{asset_lines}\n\n"
+                f"CURRENT MARKET CONTEXT:\n{market_ctx}\n\nAnalyze each listed asset.")
+        results = await self.router.ask_many_json(self.s.stage_models, STAGE4_SYSTEM, user, max_tokens=1400)
+        allowed = [a["asset"] for a in assets]
+        return impact_consensus(results, allowed), results
+
+
+
+====================================================================================================
+FILE: bot.py
+PATH: ./app/telegram/bot.py
+====================================================================================================
+
+import logging
+
+from telegram import Update
+from telegram.constants import ParseMode
+from telegram.ext import Application, CommandHandler, ContextTypes
+
+from ..config import Settings
+from ..db.repository import Database
+from ..providers.router import LLMRouter
+
+log = logging.getLogger(__name__)
+
+
+class TelegramBot:
+    def __init__(self, settings: Settings, db: Database, router: LLMRouter):
+        self.s, self.db, self.router = settings, db, router
+        self.app: Application = Application.builder().token(settings.telegram_bot_token).build()
+        for cmd, fn in (("start", self.cmd_start), ("status", self.cmd_status), ("stats", self.cmd_stats),
+                        ("performance", self.cmd_performance), ("last", self.cmd_last), ("keys", self.cmd_keys)):
+            self.app.add_handler(CommandHandler(cmd, fn))
+
+    # ---------------- lifecycle
+    async def start(self) -> None:
+        await self.app.initialize()
+        await self.app.start()
+        await self.app.updater.start_polling(drop_pending_updates=True)
+        log.info("Telegram bot started")
+
+    async def stop(self) -> None:
+        try:
+            await self.app.updater.stop()
+            await self.app.stop()
+            await self.app.shutdown()
+        except Exception:  # noqa: BLE001
+            pass
+
+    async def send_alert(self, text: str) -> None:
+        if not self.s.telegram_alert_chat_id:
+            log.warning("TELEGRAM_ALERT_CHAT_ID not set; alert:\n%s", text)
+            return
+        try:
+            await self.app.bot.send_message(chat_id=self.s.telegram_alert_chat_id, text=text[:4000],
+                                            parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+        except Exception as e:  # noqa: BLE001
+            log.error("send_alert failed: %s", e)
+
+    # ---------------- commands
+    async def cmd_start(self, update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
+        await update.message.reply_text(
+            "🧠 Crypto Event Intelligence\n\n/status – providers & key pools\n/stats – pipeline funnel\n"
+            "/performance – model accuracy\n/last – latest alerts\n/keys – key health\n\n"
+            f"Your chat id: {update.effective_chat.id}")
+
+    async def cmd_status(self, update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
+        lines = ["<b>Providers</b>"]
+        for name, keys in self.router.status().items():
+            ok = sum(1 for k in keys if k["available"])
+            lines.append(f"• {name}: {ok}/{len(keys)} keys available")
+        lines += ["", "<b>Stage models</b>"] + [f"• {m.name}" for m in self.s.stage_models]
+        lines += ["", "<b>Final models</b>"] + [f"• {m.name}" for m in self.s.final_models]
+        await update.message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML)
+
+    async def cmd_keys(self, update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
+        lines = []
+        for name, keys in self.router.status().items():
+            lines.append(f"<b>{name}</b>")
+            for k in keys:
+                st = "✅" if k["available"] else f"⛔ ({k['cooldown_s']}s)"
+                lines.append(f"  #{k['index']} {k['key']} {st} ok={k['ok']} fail={k['fail']}"
+                             + (f"\n     last: {k['last_error'][:80]}" if k["last_error"] and not k["available"] else ""))
+        await update.message.reply_text("\n".join(lines) or "no providers", parse_mode=ParseMode.HTML)
+
+    async def cmd_stats(self, update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
+        s = self.db.stats()
+        text = (f"<b>Funnel</b>\nNews ingested: {s['news']}\n  duplicates: {s['duplicates']}\n"
+                f"  updates: {s['updates']}\nEvents: {s['events']}\nAnalyses (passed stage 4): {s['analyses']}\n"
+                f"  critical: {s['critical']}\n  alerted: {s['alerts']}\nPredictions: {s['predictions']}\n"
+                f"Evaluated outcomes: {s['outcomes']}")
+        await update.message.reply_text(text, parse_mode=ParseMode.HTML)
+
+    async def cmd_performance(self, update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
+        rows = sorted(self.db.performance_report(), key=lambda r: (r["stage"], -r["accuracy"]))
+        if not rows:
+            await update.message.reply_text("No evaluated predictions yet.")
+            return
+        lines = ["<b>Model performance (direction accuracy)</b>"]
+        for r in rows:
+            lines.append(f"• {r['stage']} | {r['model']} | n={r['total']} | acc={r['accuracy'] * 100:.0f}% "
+                         f"| score={r['avg_score']:.2f}")
+        await update.message.reply_text("\n".join(lines)[:4000], parse_mode=ParseMode.HTML)
+
+    async def cmd_last(self, update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
+        rows = self.db.recent_analyses(5)
+        if not rows:
+            await update.message.reply_text("No alerts yet.")
+            return
+        lines = []
+        for a in rows:
+            layer_data = a.final or a.stage5 or a.stage4 or {}
+            assets = layer_data.get("assets", {})
+            summ = ", ".join(f"{t}:{v['direction']}/{v['magnitude']}" for t, v in assets.items())
+            lines.append(f"#{a.id} event {a.event_id} [{a.final_layer}] {summ}")
+        await update.message.reply_text("\n".join(lines))
+
+
+
+====================================================================================================
+FILE: formatter.py
+PATH: ./app/telegram/formatter.py
+====================================================================================================
+
+from html import escape
+from typing import Dict, Optional
+
+from ..db.models import Event
+from ..sources.base import RawNews
+
+
+_DIR = {
+    "BULLISH": "🟢 Bullish",
+    "BEARISH": "🔴 Bearish",
+    "NEUTRAL": "⚪ Neutral",
+    "MIXED": "🟡 Mixed",
+}
+
+
+_LAYER = {
+    "stage4": "⚡ Consensus (5 models)",
+    "stage5": "🧠 Deep cross-check",
+    "heavy": "🧠 HEAVY ANALYSIS",
+    "final": "🚨 FINAL (NVIDIA layer)",
+}
+
+
+def _h(minutes: int) -> str:
+    return (
+        f"{minutes}m"
+        if minutes < 60
+        else f"{minutes // 60}h"
+    )
+
+
+def format_alert(
+    raw: RawNews,
+    event: Event,
+    dedup: str,
+    layer: str,
+    chosen: Dict,
+    stage5: Optional[Dict],
+    final: Optional[Dict],
+    stage2: Dict,
+) -> str:
+
+    assets = chosen.get("assets") or {}
+
+    if not assets:
+        return (
+            f"<b>📊 CRYPTO MARKET EVENT</b> "
+            f"<i>[{escape(dedup)}]</i>\n\n"
+            f"<b>{escape(raw.title)}</b>\n\n"
+            f"Event #{event.id} · "
+            f"{escape(event.event_type)} · "
+            f"importance "
+            f"{stage2.get('importance', 0):.1f}/10\n"
+            f"Layer: {_LAYER.get(layer, layer)}\n\n"
+            f"<b>Source:</b> {escape(raw.source)}"
+        )
+
+    lead = max(
+        assets.values(),
+        key=lambda asset: asset.get(
+            "confidence",
+            0.0,
+        ),
+    )
+
+    tag = (
+        "UPDATE"
+        if dedup == "UPDATE"
+        else "NEW"
+    )
+
+    icon = (
+        "🚨"
+        if layer == "final"
+        else "📊"
+    )
+
+    lines = [
+        (
+            f"<b>{icon} "
+            f"{escape(lead.get('asset', 'CRYPTO'))} "
+            f"MARKET EVENT</b> "
+            f"<i>[{tag}]</i>"
+        ),
+
+        f"<b>{escape(raw.title)}</b>",
+
+        "",
+
+        (
+            f"Event #{event.id} · "
+            f"{escape(event.event_type)} · "
+            f"importance "
+            f"{stage2.get('importance', 0):.1f}/10 · "
+            f"{event.article_count} article(s)"
+        ),
+
+        (
+            f"Layer: "
+            f"{escape(_LAYER.get(layer, layer))}"
+        ),
+
+        "",
+    ]
+
+    for ticker, asset in assets.items():
+
+        direction = asset.get(
+            "direction",
+            "NEUTRAL",
+        )
+
+        direction_text = _DIR.get(
+            direction,
+            direction,
+        )
+
+        min_pct = asset.get(
+            "expected_min_pct",
+            0.0,
+        )
+
+        max_pct = asset.get(
+            "expected_max_pct",
+            0.0,
+        )
+
+        confidence = asset.get(
+            "confidence",
+            0.0,
+        )
+
+        agreement = asset.get(
+            "agreement",
+            1.0,
+        )
+
+        horizon = asset.get(
+            "horizon_minutes",
+            180,
+        )
+
+        causality = asset.get(
+            "causality",
+            "",
+        )
+
+        magnitude = asset.get(
+            "magnitude",
+            "LOW",
+        )
+
+        lines += [
+            (
+                f"<b>{escape(str(ticker))}</b> — "
+                f"{direction_text} · "
+                f"{escape(str(magnitude))}"
+            ),
+
+            (
+                f"  Expected: "
+                f"{float(min_pct):+.1f}% → "
+                f"{float(max_pct):+.1f}% · "
+                f"Conf: "
+                f"{float(confidence) * 100:.0f}% · "
+                f"Agreement: "
+                f"{float(agreement) * 100:.0f}% · "
+                f"Horizon: "
+                f"{_h(int(horizon))} · "
+                f"{escape(str(causality))}"
+            ),
+        ]
+
+    mechanism = str(
+        lead.get(
+            "mechanism",
+            "",
+        )
+    )
+
+    if mechanism:
+
+        lines += [
+            "",
+            (
+                f"<b>Reason:</b> "
+                f"{escape(mechanism[:500])}"
+            ),
+        ]
+
+    risks_text = str(
+        lead.get(
+            "risks",
+            "",
+        )
+    )
+
+    if risks_text:
+
+        lines.append(
+            (
+                f"<b>Risk:</b> "
+                f"{escape(risks_text[:300])}"
+            )
+        )
+
+    # ------------------------------------------------------------
+    # Verdict
+    # ------------------------------------------------------------
+
+    verdict_source = (
+        final
+        or stage5
+        or chosen
+        or {}
+    )
+
+    verdict = verdict_source.get(
+        "verdict_summary"
+    )
+
+    if verdict:
+
+        lines += [
+            "",
+            (
+                f"<b>Verdict:</b> "
+                f"{escape(str(verdict)[:700])}"
+            ),
+        ]
+
+    # ------------------------------------------------------------
+    # Cross-check
+    # ------------------------------------------------------------
+
+    cross_check = (
+        stage5 or {}
+    ).get(
+        "cross_check_notes"
+    )
+
+    if (
+        cross_check
+        and not verdict
+    ):
+
+        lines += [
+            "",
+            (
+                f"<b>Cross-check:</b> "
+                f"{escape(str(cross_check)[:500])}"
+            ),
+        ]
+
+    # ------------------------------------------------------------
+    # Key risks
+    # ------------------------------------------------------------
+
+    risks = (
+        final
+        or stage5
+        or chosen
+        or {}
+    ).get(
+        "key_risks"
+    ) or []
+
+    if risks:
+
+        lines += [
+            "",
+            "<b>Key risks:</b>",
+        ]
+
+        for risk in risks[:4]:
+
+            lines.append(
+                f"• {escape(str(risk))[:150]}"
+            )
+
+    # ------------------------------------------------------------
+    # Source
+    # ------------------------------------------------------------
+
+    lines += [
+        "",
+        (
+            f"Source: "
+            f"{escape(raw.source)}"
+        ),
+    ]
+
+    if raw.url:
+
+        lines.append(
+            f'<a href="{escape(raw.url)}">link</a>'
+        )
+
+    return "\n".join(lines)
+
+
+
+====================================================================================================
+FILE: __init__.py
+PATH: ./app/telegram/__init__.py
+====================================================================================================
+
+
+

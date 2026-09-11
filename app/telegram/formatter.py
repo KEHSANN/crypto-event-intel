@@ -1,299 +1,90 @@
+"""Compact Telegram HTML with explicit uncertainty and real model counts.
+
+Importance, price impact and alert priority are printed as separate lines so a
+reader can never confuse "unlikely to move the price" with "unimportant".
+"""
+import re
 from html import escape
-from typing import Dict, Optional
+from urllib.parse import urlsplit
 
-from ..db.models import Event
-from ..sources.base import RawNews
-
-
-_DIR = {
-    "BULLISH": "🟢 Bullish",
-    "BEARISH": "🔴 Bearish",
-    "NEUTRAL": "⚪ Neutral",
-    "MIXED": "🟡 Mixed",
-}
+DIRECTIONS = {'BULLISH': 'Bullish', 'BEARISH': 'Bearish', 'NEUTRAL': 'Neutral', 'MIXED': 'Mixed'}
 
 
-_LAYER = {
-    "stage4": "⚡ Consensus (5 models)",
-    "stage5": "🧠 Deep cross-check",
-    "heavy": "🧠 HEAVY ANALYSIS",
-    "final": "🚨 FINAL (NVIDIA layer)",
-}
+def _h(minutes):
+    return f'{minutes}m' if minutes < 60 else f'{minutes//60}h'
 
 
-def _h(minutes: int) -> str:
-    return (
-        f"{minutes}m"
-        if minutes < 60
-        else f"{minutes // 60}h"
-    )
+def _units(text):
+    return len(text.encode('utf-16-le'))//2
 
 
-def format_alert(
-    raw: RawNews,
-    event: Event,
-    dedup: str,
-    layer: str,
-    chosen: Dict,
-    stage5: Optional[Dict],
-    final: Optional[Dict],
-    stage2: Dict,
-) -> str:
+def _qualitative(text, limit):
+    text = str(text or '')
+    # Prevent a withheld return estimate leaking into trader-facing free prose.
+    if re.search(r'\d\s*(?:%|percent\b|per cent\b|bps\b)', text, re.I):
+        return 'Numerical claim withheld from qualitative summary; see source evidence.'
+    return text[:limit]
 
-    assets = chosen.get("assets") or {}
 
-    if not assets:
-        return (
-            f"<b>📊 CRYPTO MARKET EVENT</b> "
-            f"<i>[{escape(dedup)}]</i>\n\n"
-            f"<b>{escape(raw.title)}</b>\n\n"
-            f"Event #{event.id} · "
-            f"{escape(event.event_type)} · "
-            f"importance "
-            f"{stage2.get('importance', 0):.1f}/10\n"
-            f"Layer: {_LAYER.get(layer, layer)}\n\n"
-            f"<b>Source:</b> {escape(raw.source)}"
-        )
+def format_alert(raw, event, dedup, layer, chosen, stage5, final, stage2, alert=None):
+    assets = chosen.get('assets') or {}
+    coverage = chosen.get('source_coverage') or {}
+    alert = alert or chosen.get('alert') or {}
+    breakdown = alert.get('breakdown') or {}
+    count = coverage.get('context_publishers')
+    importance = max(float(stage2.get('importance', 0) or 0),
+                     float(chosen.get('event_importance') or 0),
+                     float(breakdown.get('importance') or 0))
+    parts = []
 
-    lead = max(
-        assets.values(),
-        key=lambda asset: asset.get(
-            "confidence",
-            0.0,
-        ),
-    )
+    def add(text):
+        # Entire HTML fragments only: never cut an entity, tag or URL midway.
+        if _units('\n'.join(parts+[text])) <= 3850:
+            parts.append(text)
 
-    tag = (
-        "UPDATE"
-        if dedup == "UPDATE"
-        else "NEW"
-    )
-
-    icon = (
-        "🚨"
-        if layer == "final"
-        else "📊"
-    )
-
-    lines = [
-        (
-            f"<b>{icon} "
-            f"{escape(lead.get('asset', 'CRYPTO'))} "
-            f"MARKET EVENT</b> "
-            f"<i>[{tag}]</i>"
-        ),
-
-        f"<b>{escape(raw.title)}</b>",
-
-        "",
-
-        (
-            f"Event #{event.id} · "
-            f"{escape(event.event_type)} · "
-            f"importance "
-            f"{stage2.get('importance', 0):.1f}/10 · "
-            f"{event.article_count} article(s)"
-        ),
-
-        (
-            f"Layer: "
-            f"{escape(_LAYER.get(layer, layer))}"
-        ),
-
-        "",
-    ]
-
+    add(f'<b>NeuroPulse | EVENT #{event.id}</b> [{escape(dedup)}]')
+    add(f'<b>{escape(str(event.title or raw.title)[:220])}</b>')
+    add(f'{escape(event.event_type)} | Importance: {importance:.1f}/10 | {event.article_count} article(s)')
+    if alert:
+        add(f'Alert priority: {escape(str(alert.get("priority", "NONE")))} '
+            f'(score {float(alert.get("score", 0)):.1f}) | Novelty: {escape(str(breakdown.get("novelty", "NEW")))}')
+    scope = chosen.get('asset_scope') or ('KNOWN' if assets else 'UNKNOWN')
+    if scope != 'KNOWN':
+        add('Asset exposure: UNKNOWN (no ticker could be attributed; importance unaffected).')
+    if count is not None:
+        add(f'Evidence in analysis: {coverage.get("context_articles", 0)} articles, {count} publisher(s); independence not verified.')
+    add('Qualitative event analysis, not a calibrated price forecast.')
+    summary = _qualitative(chosen.get('verdict_summary'), 320)
+    if summary:
+        add('<b>Verdict:</b> '+escape(summary))
     for ticker, asset in assets.items():
-
-        direction = asset.get(
-            "direction",
-            "NEUTRAL",
-        )
-
-        direction_text = _DIR.get(
-            direction,
-            direction,
-        )
-
-        min_pct = asset.get(
-            "expected_min_pct",
-            0.0,
-        )
-
-        max_pct = asset.get(
-            "expected_max_pct",
-            0.0,
-        )
-
-        confidence = asset.get(
-            "confidence",
-            0.0,
-        )
-
-        agreement = asset.get(
-            "agreement",
-            1.0,
-        )
-
-        horizon = asset.get(
-            "horizon_minutes",
-            180,
-        )
-
-        causality = asset.get(
-            "causality",
-            "",
-        )
-
-        magnitude = asset.get(
-            "magnitude",
-            "LOW",
-        )
-
-        lines += [
-            (
-                f"<b>{escape(str(ticker))}</b> — "
-                f"{direction_text} · "
-                f"{escape(str(magnitude))}"
-            ),
-
-            (
-                f"  Expected: "
-                f"{float(min_pct):+.1f}% → "
-                f"{float(max_pct):+.1f}% · "
-                f"Conf: "
-                f"{float(confidence) * 100:.0f}% · "
-                f"Agreement: "
-                f"{float(agreement) * 100:.0f}% · "
-                f"Horizon: "
-                f"{_h(int(horizon))} · "
-                f"{escape(str(causality))}"
-            ),
-        ]
-
-    mechanism = str(
-        lead.get(
-            "mechanism",
-            "",
-        )
-    )
-
-    if mechanism:
-
-        lines += [
-            "",
-            (
-                f"<b>Reason:</b> "
-                f"{escape(mechanism[:500])}"
-            ),
-        ]
-
-    risks_text = str(
-        lead.get(
-            "risks",
-            "",
-        )
-    )
-
-    if risks_text:
-
-        lines.append(
-            (
-                f"<b>Risk:</b> "
-                f"{escape(risks_text[:300])}"
-            )
-        )
-
-    # ------------------------------------------------------------
-    # Verdict
-    # ------------------------------------------------------------
-
-    verdict_source = (
-        final
-        or stage5
-        or chosen
-        or {}
-    )
-
-    verdict = verdict_source.get(
-        "verdict_summary"
-    )
-
-    if verdict:
-
-        lines += [
-            "",
-            (
-                f"<b>Verdict:</b> "
-                f"{escape(str(verdict)[:700])}"
-            ),
-        ]
-
-    # ------------------------------------------------------------
-    # Cross-check
-    # ------------------------------------------------------------
-
-    cross_check = (
-        stage5 or {}
-    ).get(
-        "cross_check_notes"
-    )
-
-    if (
-        cross_check
-        and not verdict
-    ):
-
-        lines += [
-            "",
-            (
-                f"<b>Cross-check:</b> "
-                f"{escape(str(cross_check)[:500])}"
-            ),
-        ]
-
-    # ------------------------------------------------------------
-    # Key risks
-    # ------------------------------------------------------------
-
-    risks = (
-        final
-        or stage5
-        or chosen
-        or {}
-    ).get(
-        "key_risks"
-    ) or []
-
-    if risks:
-
-        lines += [
-            "",
-            "<b>Key risks:</b>",
-        ]
-
-        for risk in risks[:4]:
-
-            lines.append(
-                f"• {escape(str(risk))[:150]}"
-            )
-
-    # ------------------------------------------------------------
-    # Source
-    # ------------------------------------------------------------
-
-    lines += [
-        "",
-        (
-            f"Source: "
-            f"{escape(raw.source)}"
-        ),
-    ]
-
-    if raw.url:
-
-        lines.append(
-            f'<a href="{escape(raw.url)}">link</a>'
-        )
-
-    return "\n".join(lines)
+        votes = asset.get('votes') or []
+        n = asset.get('model_count', len({v.get('model') for v in votes if v.get('model')}))
+        agreement = asset.get('model_agreement', asset.get('agreement'))
+        agreement_text = 'N/A (single model)' if n == 1 else 'N/A (not measured)'
+        if n >= 2 and agreement is not None:
+            agreement_text = f'{agreement*100:.0f}% ({n} models; not market consensus)'
+        impact = asset.get('price_impact') or asset.get('magnitude', 'UNKNOWN')
+        add(f'\n<b>{escape(str(ticker))}: {escape(DIRECTIONS.get(asset.get("direction"), "Unknown"))} | '
+            f'Price impact: {escape(str(impact))}</b>')
+        add('Expected return: N/A (no calibrated estimator)')
+        add(f'Model Agreement: {agreement_text}')
+        add(f'Model confidence: {float(asset.get("confidence", 0)):.2f} (subjective, uncalibrated) | Watch: {_h(int(asset.get("horizon_minutes", 180)))}')
+    reported = chosen.get('reported_facts') or []
+    if reported:
+        add('\n<b>Reported evidence (not independently verified):</b>')
+        for r in reported[:2]:
+            add(f'Article {r["article_id"]}: {escape(r["quote"][:170])}')
+    lead = max(assets.values(), key=lambda a: a.get('confidence', 0), default={})
+    if lead:
+        add('\n<b>Hypothesized mechanism:</b> '+escape(_qualitative(lead.get('mechanism'), 260)))
+        add('<b>Qualitative impact (model inference):</b> '+escape(_qualitative(lead.get('market_impact'), 220)))
+        add('<b>Counter-risk:</b> '+escape(_qualitative(lead.get('risks'), 180)))
+    for risk in (chosen.get('key_risks') or [])[:2]:
+        add('Risk: '+escape(_qualitative(risk, 150)))
+    urls = coverage.get('context_urls') or ([raw.url] if raw.url else [])
+    for url in urls[:5]:
+        parsed = urlsplit(url)
+        if parsed.scheme in {'http', 'https'} and parsed.hostname:
+            add(f'<a href="{escape(url, quote=True)}">{escape(parsed.hostname[:70])}</a>')
+    return '\n'.join(parts)

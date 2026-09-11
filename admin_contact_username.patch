@@ -1,0 +1,60 @@
+--- a/app/telegram/views.py
++++ b/app/telegram/views.py
+@@
+-def contact_admin_prompt() -> str:
++def contact_admin_prompt(admin_username='') -> str:
+     """📩 Contact Admin. One screen, one message, no forms."""
+     b = Block()
+     b.add('📩 <b>Contact Admin</b>')
+@@
+     b.add('You can attach a 📸 screenshot or a 📎 file with your message.')
++    contact = admin_id_line(admin_username)
++    if contact:
++        b.add('')
++        b.add(contact)
+     b.add('')
+     b.add('<i>Your next message is sent to the administrator.</i>')
+     return b.text()
+@@
+ def admin_id_line(admin_id) -> str:
+-    """The configured administrator id, or '' when none is configured.
++    """The configured administrator contact, or '' when none is configured.
+ 
+-    The value always comes from the Telegram admin configuration; no id is ever
++    The value always comes from the Telegram configuration; nothing is ever
+     written into the code.
+     """
+-    try:
+-        value = int(admin_id)
+-    except (TypeError, ValueError):
+-        return ''
+-    return f'👤 Admin ID: <code>{value}</code>' if value else ''
++    handle = str(admin_id or '').strip().lstrip('@')
++    return f'👤 Contact: @{escape(handle)}' if handle else ''
+
+--- a/app/telegram/service.py
++++ b/app/telegram/service.py
+@@
+         return min(self.admin_ids) if self.admin_ids else None
+ 
++    def admin_contact_username(self):
++        """The support username shown to users, from TELEGRAM_CONTACT_USERNAME."""
++        return str(getattr(self.s, 'telegram_contact_username', '') or '').strip()
++
+     def awaiting_contact(self, ctx) -> bool:
+@@
+         self.states.set(ctx.telegram_user_id, ui_state.STATE_CONTACT)
+-        return Screen(SCREEN_HINT, views.contact_admin_prompt(), keyboards.contact_admin())
++        return Screen(SCREEN_HINT, views.contact_admin_prompt(self.admin_contact_username()),
++                      keyboards.contact_admin())
+@@
+         return Screen(SCREEN_LOCKED,
+                       views.pro_payment(config, request,
+-                                        admin_id=self.admin_contact_id()),
++                                        admin_id=self.admin_contact_username()),
+                       keyboards.pro_payment())
+@@
+         return Screen(SCREEN_LOCKED,
+-                      views.pro_proof_prompt(config, admin_id=self.admin_contact_id()),
++                      views.pro_proof_prompt(config, admin_id=self.admin_contact_username()),
+                       keyboards.pro_proof())

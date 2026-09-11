@@ -1,94 +1,86 @@
-LOCAL REGRESSION REPORT
-57 tests: 52 passed, 5 skipped. Live API and SQLAlchemy integration not executed.
+NeuroPulse regression test results
 
-test_alert_failure_never_repeats_analysis (test_batch_pipeline.BatchTests.test_alert_failure_never_repeats_analysis) ... <repo>/tests/test_batch_pipeline.py:89: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
-  published_at=datetime.utcnow())
-<repo>/tests/test_batch_pipeline.py:149: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
-  self.news[ident] = NS(id=ident,**vars(r),fetched_at=datetime.utcnow(),event_id=None)
-<repo>/tests/test_batch_pipeline.py:151: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
-  attempts=0,next_attempt=datetime.utcnow(),triage=None,embedding_cache=None,assignment=None,
-<repo>/tests/test_batch_pipeline.py:157: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
-  if j.status in {'pending','retry'} and j.next_attempt <= datetime.utcnow() and len(result)<limit:
-<repo>/app/pipeline/orchestrator.py:62: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
-  now = datetime.utcnow()
-<repo>/tests/test_batch_pipeline.py:184: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
-  now=datetime.utcnow()
+68 tests discovered; 60 passed; 8 skipped; 0 failed.
+The 8 skipped tests require real SQLAlchemy and pipeline dependencies.
+A real read-only sqlite3 audit test DID run (no SQLAlchemy stubs).
+Pure helper/fake-router tests are not live-provider or end-to-end verification.
+No provider HTTP requests, Telegram messages, or production DB writes performed.
+
+Python compile checks: all 52 included Python source files compile.
+
+test_positive_rounded_recovery_matches_same_role (test_identity_negatives.MoreIdentityTests.test_positive_rounded_recovery_matches_same_role) ... ok
+test_shared_btc_in_narrative_not_identity (test_identity_negatives.MoreIdentityTests.test_shared_btc_in_narrative_not_identity) ... ok
+test_zero_recovery_not_strong_anchor (test_identity_negatives.MoreIdentityTests.test_zero_recovery_not_strong_anchor) ... ok
+test_batch_budget_still_bounded (test_regressions.ArticleAndTriageTests.test_batch_budget_still_bounded) ... ok
+test_cross_source_identical_text_is_retained (test_regressions.ArticleAndTriageTests.test_cross_source_identical_text_is_retained) ... ok
+test_duplicate_result_id_rejected (test_regressions.ArticleAndTriageTests.test_duplicate_result_id_rejected) ... ok
+test_financial_sign_is_preserved (test_regressions.ArticleAndTriageTests.test_financial_sign_is_preserved) ... ok
+test_nonfinite_or_boolean_quantities_rejected (test_regressions.ArticleAndTriageTests.test_nonfinite_or_boolean_quantities_rejected) ... ok
+test_revised_content_at_same_url_retained (test_regressions.ArticleAndTriageTests.test_revised_content_at_same_url_retained) ... ok
+test_role_fields_validated (test_regressions.ArticleAndTriageTests.test_role_fields_validated) ... ok
+test_tracking_url_dedup (test_regressions.ArticleAndTriageTests.test_tracking_url_dedup) ... ok
+test_unknown_result_id_ignored (test_regressions.ArticleAndTriageTests.test_unknown_result_id_ignored) ... ok
+test_unknown_state_field_rejected (test_regressions.ArticleAndTriageTests.test_unknown_state_field_rejected) ... ok
+test_66_and_72_real_repository_stage0 (test_regressions.DatabaseIntegrationTests.test_66_and_72_real_repository_stage0) ... skipped 'real SQLite/SQLAlchemy + full pipeline dependencies not installed; no database stubs'
+test_conflicting_amount_is_not_silently_overwritten (test_regressions.DatabaseIntegrationTests.test_conflicting_amount_is_not_silently_overwritten) ... skipped 'real SQLite/SQLAlchemy + full pipeline dependencies not installed; no database stubs'
+test_corroboration_after_prior_analysis_no_new_analysis (test_regressions.DatabaseIntegrationTests.test_corroboration_after_prior_analysis_no_new_analysis) ... skipped 'real SQLite/SQLAlchemy + full pipeline dependencies not installed; no database stubs'
+test_cross_source_retries_and_article_count (test_regressions.DatabaseIntegrationTests.test_cross_source_retries_and_article_count) ... skipped 'real SQLite/SQLAlchemy + full pipeline dependencies not installed; no database stubs'
+test_full_pipeline_low_score_second_source_included (test_regressions.DatabaseIntegrationTests.test_full_pipeline_low_score_second_source_included) ... skipped 'real SQLite/SQLAlchemy + full pipeline dependencies not installed; no database stubs'
+test_legacy_model_candidates_not_excluded (test_regressions.DatabaseIntegrationTests.test_legacy_model_candidates_not_excluded) ... skipped 'real SQLite/SQLAlchemy + full pipeline dependencies not installed; no database stubs'
+test_same_publisher_retry_does_not_enqueue_twice (test_regressions.DatabaseIntegrationTests.test_same_publisher_retry_does_not_enqueue_twice) ... skipped 'real SQLite/SQLAlchemy + full pipeline dependencies not installed; no database stubs'
+test_vector_provenance_updates_together (test_regressions.DatabaseIntegrationTests.test_vector_provenance_updates_together) ... skipped 'real SQLite/SQLAlchemy + full pipeline dependencies not installed; no database stubs'
+test_cache_invalidated_by_new_evidence (test_regressions.FlowHelpersTests.test_cache_invalidated_by_new_evidence) ... ok
+test_failed_initial_analysis_can_retry_on_duplicate (test_regressions.FlowHelpersTests.test_failed_initial_analysis_can_retry_on_duplicate) ... ok
+test_low_score_corroboration_kept_as_evidence (test_regressions.FlowHelpersTests.test_low_score_corroboration_kept_as_evidence) ... ok
+test_new_role_claim_is_material_update (test_regressions.FlowHelpersTests.test_new_role_claim_is_material_update) ... ok
+test_stage0_changes_do_not_downgrade_status (test_regressions.FlowHelpersTests.test_stage0_changes_do_not_downgrade_status) ... ok
+test_all_sample_source_links (test_regressions.FormattingTests.test_all_sample_source_links) ... ok
+test_fact_inference_separation_rendered (test_regressions.FormattingTests.test_fact_inference_separation_rendered) ... ok
+test_html_and_utf16_bounds (test_regressions.FormattingTests.test_html_and_utf16_bounds) ... ok
+test_no_false_agreement_or_expected_number (test_regressions.FormattingTests.test_no_false_agreement_or_expected_number) ... ok
+test_percent_forecast_cannot_leak_into_mechanism (test_regressions.FormattingTests.test_percent_forecast_cannot_leak_into_mechanism) ... ok
+test_exhaustion_explicit (test_regressions.HeavyFallbackTests.test_exhaustion_explicit) ... ok
+test_first_valid_model_only_no_fanout_consensus (test_regressions.HeavyFallbackTests.test_first_valid_model_only_no_fanout_consensus) ... ok
+test_invalid_schema_falls_back (test_regressions.HeavyFallbackTests.test_invalid_schema_falls_back) ... ok
+test_66_72_cluster_different_headlines_type_action (test_regressions.IdentityTests.test_66_72_cluster_different_headlines_type_action) ... ok
+test_ambiguous_existing_duplicates_left_for_review (test_regressions.IdentityTests.test_ambiguous_existing_duplicates_left_for_review) ... ok
+test_different_incident_dates_do_not_merge (test_regressions.IdentityTests.test_different_incident_dates_do_not_merge) ... ok
+test_different_incident_ids_do_not_merge (test_regressions.IdentityTests.test_different_incident_ids_do_not_merge) ... ok
+test_different_protocols_do_not_merge (test_regressions.IdentityTests.test_different_protocols_do_not_merge) ... ok
+test_generic_amount_not_an_incident_identifier (test_regressions.IdentityTests.test_generic_amount_not_an_incident_identifier) ... ok
+test_monetary_roles_not_interchangeable (test_regressions.IdentityTests.test_monetary_roles_not_interchangeable) ... ok
+test_no_exploit_not_security (test_regressions.IdentityTests.test_no_exploit_not_security) ... ok
+test_no_status_downgrade (test_regressions.IdentityTests.test_no_status_downgrade) ... ok
+test_planned_upgrade_not_hack (test_regressions.IdentityTests.test_planned_upgrade_not_hack) ... ok
+test_purchase_pause_action (test_regressions.IdentityTests.test_purchase_pause_action) ... ok
+test_repeated_story_does_not_extend_identity_window (test_regressions.IdentityTests.test_repeated_story_does_not_extend_identity_window) ... ok
+test_rollback_cause_overrides_upgrade (test_regressions.IdentityTests.test_rollback_cause_overrides_upgrade) ... ok
+test_semantic_path_handles_missing_role_amounts (test_regressions.IdentityTests.test_semantic_path_handles_missing_role_amounts) ... ok
+test_structured_identity_survives_model_change (test_regressions.IdentityTests.test_structured_identity_survives_model_change) ... ok
+test_utc_aware (test_regressions.IdentityTests.test_utc_aware) ... ok
+test_vector_model_change_needs_structured_evidence (test_regressions.IdentityTests.test_vector_model_change_needs_structured_evidence) ... ok
+test_zero_and_nonfinite_vectors (test_regressions.IdentityTests.test_zero_and_nonfinite_vectors) ... ok
+test_confidence_is_labeled_not_invented (test_regressions.ImpactTests.test_confidence_is_labeled_not_invented) ... ok
+test_direct_major_incident_is_not_forced_neutral (test_regressions.ImpactTests.test_direct_major_incident_is_not_forced_neutral) ... ok
+test_duplicate_asset_rejected (test_regressions.ImpactTests.test_duplicate_asset_rejected) ... ok
+test_malformed_number_rejected (test_regressions.ImpactTests.test_malformed_number_rejected) ... ok
+test_no_spillover_to_btc_eth_for_local_incident (test_regressions.ImpactTests.test_no_spillover_to_btc_eth_for_local_incident) ... ok
+test_nullable_range_valid (test_regressions.ImpactTests.test_nullable_range_valid) ... ok
+test_numeric_forecast_withheld_not_clamped (test_regressions.ImpactTests.test_numeric_forecast_withheld_not_clamped) ... ok
+test_only_exact_source_quotes_retained (test_regressions.ImpactTests.test_only_exact_source_quotes_retained) ... ok
+test_pause_is_low_with_longer_watch_window (test_regressions.ImpactTests.test_pause_is_low_with_longer_watch_window) ... ok
+test_publishers_are_not_independent_verification (test_regressions.ImpactTests.test_publishers_are_not_independent_verification) ... ok
+test_raw_prediction_retained_for_audit_only (test_regressions.ImpactTests.test_raw_prediction_retained_for_audit_only) ... ok
+test_single_model_agreement_is_unavailable (test_regressions.ImpactTests.test_single_model_agreement_is_unavailable) ... ok
+test_www_and_no_www_one_publisher (test_regressions.ImpactTests.test_www_and_no_www_one_publisher) ... ok
+test_ambiguity_defers_job_without_creating_third_event (test_review.ReviewTests.test_ambiguity_defers_job_without_creating_third_event) ... news_id=1 identity_review_required: ambiguous candidates; left separate for review; inspect candidates with audit_events.py
 ok
-test_backlogged_stale_news_stops_without_ai (test_batch_pipeline.BatchTests.test_backlogged_stale_news_stops_without_ai) ... <repo>/tests/test_batch_pipeline.py:330: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
-  p.db.news[1].published_at=datetime.utcnow()-timedelta(hours=7)
+test_read_only_audit_reports_pair_without_modifying_database (test_review.ReviewTests.test_read_only_audit_reports_pair_without_modifying_database) ... crypto-event-intel/audit_events.py:30: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  since = (datetime.utcnow()-timedelta(days=days)).isoformat(sep=' ')
 ok
-test_budget_deferred_without_dropping (test_batch_pipeline.BatchTests.test_budget_deferred_without_dropping) ... <repo>/tests/test_batch_pipeline.py:172: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
-  j.next_attempt=datetime.utcnow()+timedelta(seconds=s.retry_delay_seconds)
-<repo>/tests/test_batch_pipeline.py:174: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
-  for j in self.jobs.values(): j.next_attempt=datetime.utcnow()-timedelta(seconds=1)
-ok
-test_cancel_retains_valid_triage (test_batch_pipeline.BatchTests.test_cancel_retains_valid_triage) ... ok
-test_changed_content_same_url_is_not_lost (test_batch_pipeline.BatchTests.test_changed_content_same_url_is_not_lost) ... ok
-test_dead_letter_after_bounded_failures (test_batch_pipeline.BatchTests.test_dead_letter_after_bounded_failures) ... ok
-test_exact_duplicates_zero_extra_calls (test_batch_pipeline.BatchTests.test_exact_duplicates_zero_extra_calls) ... ok
-test_failed_heavy_retry_skips_triage_and_embedding (test_batch_pipeline.BatchTests.test_failed_heavy_retry_skips_triage_and_embedding) ... HEAVY fallback exhausted: all 1 models failed
-Event analysis deferred: RuntimeError
-ok
-test_heavy_schema_failure_falls_through (test_batch_pipeline.BatchTests.test_heavy_schema_failure_falls_through) ... ok
-test_highest_importance_analyzed_first (test_batch_pipeline.BatchTests.test_highest_importance_analyzed_first) ... ok
-test_hundred_low_importance_is_five_screening_calls (test_batch_pipeline.BatchTests.test_hundred_low_importance_is_five_screening_calls) ... ok
-test_multibyte_input_cap (test_batch_pipeline.BatchTests.test_multibyte_input_cap) ... ok
-test_oversized_heavy_context_is_deferred_not_sent (test_batch_pipeline.BatchTests.test_oversized_heavy_context_is_deferred_not_sent) ... Event analysis deferred: ValueError
-ok
-test_partial_response_valid_items_checkpointed (test_batch_pipeline.BatchTests.test_partial_response_valid_items_checkpointed) ... ok
-test_partial_retry_sends_only_missing_ids (test_batch_pipeline.BatchTests.test_partial_retry_sends_only_missing_ids) ... ok
-test_prefilter_uses_no_ai (test_batch_pipeline.BatchTests.test_prefilter_uses_no_ai) ... ok
-test_same_event_heavy_only_once (test_batch_pipeline.BatchTests.test_same_event_heavy_only_once) ... ok
-test_stale_heavy_no_prediction_or_alert (test_batch_pipeline.BatchTests.test_stale_heavy_no_prediction_or_alert) ... ok
-test_content_revision_same_url_and_unique_hash (test_batch_pipeline.DatabaseIntegrationTests.test_content_revision_same_url_and_unique_hash) ... skipped 'SQLAlchemy absent: real persistence integration NOT executed'
-test_cursor_and_recovery_persist (test_batch_pipeline.DatabaseIntegrationTests.test_cursor_and_recovery_persist) ... skipped 'SQLAlchemy absent: real persistence integration NOT executed'
-test_embedding_provenance_blocks_cross_model_matches (test_batch_pipeline.DatabaseIntegrationTests.test_embedding_provenance_blocks_cross_model_matches) ... skipped 'SQLAlchemy absent: real persistence integration NOT executed'
-test_finalization_rollback (test_batch_pipeline.DatabaseIntegrationTests.test_finalization_rollback) ... skipped 'SQLAlchemy absent: real persistence integration NOT executed'
-test_real_pipeline_atomic_dedup_and_outbox (test_batch_pipeline.DatabaseIntegrationTests.test_real_pipeline_atomic_dedup_and_outbox) ... skipped 'SQLAlchemy absent: real persistence integration NOT executed'
-test_archive_url (test_batch_pipeline.PrefilterTests.test_archive_url) ... ok
-test_clear_unrelated (test_batch_pipeline.PrefilterTests.test_clear_unrelated) ... ok
-test_critical_prediction_title_preserved (test_batch_pipeline.PrefilterTests.test_critical_prediction_title_preserved) ... ok
-test_future (test_batch_pipeline.PrefilterTests.test_future) ... <repo>/tests/test_batch_pipeline.py:229: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
-  def test_future(self):self.assertEqual(self.f.check(raw(published_at=datetime.utcnow()+timedelta(hours=2))).reason,'future_timestamp')
-ok
-test_macro_preserved (test_batch_pipeline.PrefilterTests.test_macro_preserved) ... ok
-test_missing_timestamp_configurable (test_batch_pipeline.PrefilterTests.test_missing_timestamp_configurable) ... ok
-test_multilingual_preserved (test_batch_pipeline.PrefilterTests.test_multilingual_preserved) ... ok
-test_promo (test_batch_pipeline.PrefilterTests.test_promo) ... ok
-test_stale (test_batch_pipeline.PrefilterTests.test_stale) ... <repo>/tests/test_batch_pipeline.py:228: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
-  def test_stale(self):self.assertEqual(self.f.check(raw(published_at=datetime.utcnow()-timedelta(hours=7))).reason,'stale')
-ok
-test_timezone (test_batch_pipeline.PrefilterTests.test_timezone) ... ok
-test_tracking_cleaned (test_batch_pipeline.PrefilterTests.test_tracking_cleaned) ... ok
-test_unfamiliar_subject_preserved (test_batch_pipeline.PrefilterTests.test_unfamiliar_subject_preserved) ... ok
-test_429_rotates_only_rate_limited_key (test_batch_pipeline.TransportTests.test_429_rotates_only_rate_limited_key) ... [test] key#1 *** failed -> cooldown 30s (rate limit) | HTTP 429
-ok
-test_bad_request_does_not_try_every_key (test_batch_pipeline.TransportTests.test_bad_request_does_not_try_every_key) ... ok
-test_embedding_missing_row_rejected (test_batch_pipeline.TransportTests.test_embedding_missing_row_rejected) ... ok
-test_long_telegram_html_not_cut_mid_tag (test_batch_pipeline.TransportTests.test_long_telegram_html_not_cut_mid_tag) ... ok
-test_native_embedding_is_one_http_for_many (test_batch_pipeline.TransportTests.test_native_embedding_is_one_http_for_many) ... ok
-test_retry_counted_and_budget_enforced (test_batch_pipeline.TransportTests.test_retry_counted_and_budget_enforced) ... ok
-test_telegram_success_failure_and_missing_chat (test_batch_pipeline.TransportTests.test_telegram_success_failure_and_missing_chat) ... Telegram delivery unconfirmed: RuntimeError
-ok
-test_budget (test_batch_pipeline.ValidationTests.test_budget) ... ok
-test_duplicate_and_unknown_ids (test_batch_pipeline.ValidationTests.test_duplicate_and_unknown_ids) ... ok
-test_embedding_validation (test_batch_pipeline.ValidationTests.test_embedding_validation) ... ok
-test_fixed_schedule (test_batch_pipeline.ValidationTests.test_fixed_schedule) ... ok
-test_invalid_facts (test_batch_pipeline.ValidationTests.test_invalid_facts) ... ok
-test_invalid_impact (test_batch_pipeline.ValidationTests.test_invalid_impact) ... ok
-test_malformed_enum_types_are_invalid_not_exceptions (test_batch_pipeline.ValidationTests.test_malformed_enum_types_are_invalid_not_exceptions) ... ok
-test_model_parser_deduplicates (test_batch_pipeline.ValidationTests.test_model_parser_deduplicates) ... ok
-test_nan_and_bool_scores (test_batch_pipeline.ValidationTests.test_nan_and_bool_scores) ... ok
-test_reverse_price_range (test_batch_pipeline.ValidationTests.test_reverse_price_range) ... ok
-test_strict_event_identity (test_batch_pipeline.ValidationTests.test_strict_event_identity) ... ok
-test_unknown_type (test_batch_pipeline.ValidationTests.test_unknown_type) ... ok
-test_valid (test_batch_pipeline.ValidationTests.test_valid) ... ok
-test_valid_empty_impact (test_batch_pipeline.ValidationTests.test_valid_empty_impact) ... ok
-test_zero_and_novel_numbers (test_batch_pipeline.ValidationTests.test_zero_and_novel_numbers) ... ok
+test_last_command_summary_also_withholds_percent_forecast (test_summary_guard.SummaryGuardTests.test_last_command_summary_also_withholds_percent_forecast) ... ok
 
 ----------------------------------------------------------------------
-Ran 57 tests in 0.196s
+Ran 68 tests in 0.031s
 
-OK (skipped=5)
-Test doubles: dotenv loader, httpx transport, Event annotation only (NOT an ORM substitute), feedparser import (RSS parsing is not integration-tested), Telegram transport
-SQLAlchemy integration: SKIPPED: dependency absent
+OK (skipped=8)
